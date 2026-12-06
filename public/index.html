@@ -5,11 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#07130f" />
     <title>FurryAR SE</title>
-    <script type="module" crossorigin src="/assets/app/index-vVJ5cw0e.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/app/index-C5E61p3z.css">
+    <script type="module" crossorigin src="/assets/app/index-BBCRxyQI.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/app/index-0pgyGrF6.css">
   </head>
   <body>
     <canvas id="stage" aria-label="WebXR Scene Session"></canvas>
+    <div id="bubble-layer" aria-hidden="true"></div>
 
     <main id="overlay">
       <header class="topbar glass">
@@ -25,11 +26,19 @@
           <span id="depth-badge" class="badge muted">深度未知</span>
         </div>
         <div class="top-actions">
+          <button id="photo-toggle" class="icon-button non-ar-only" type="button" title="纯净摄影棚 (快捷键 H)">拍照</button>
+          <button id="audio-toggle" class="icon-button non-ar-only" type="button" aria-pressed="true">音效开</button>
           <button id="expression-toggle" class="icon-button" type="button" aria-expanded="false" aria-controls="expression-panel">表情</button>
           <button id="debug-toggle" class="icon-button" type="button" aria-expanded="false" aria-controls="debug-panel">调试</button>
           <button id="start-ar" class="primary" type="button">启动 AR</button>
         </div>
       </header>
+
+      <div id="photo-exit-bar" class="photo-exit-bar glass" hidden>
+        <button id="quick-snap-png" type="button">保存 PNG</button>
+        <button id="quick-snap-cutout" type="button">透明立绘</button>
+        <button id="quick-exit-photo" class="primary" type="button">退出拍照 (H)</button>
+      </div>
 
       <section id="expression-panel" class="expression-panel glass" aria-labelledby="expression-heading" hidden>
         <h2 id="expression-heading">角色表情</h2>
@@ -41,57 +50,267 @@
         <div id="expression-keys" class="expression-keys"></div>
       </section>
 
-      <section class="left-panel glass" aria-label="角色与行为">
-        <input id="vrm-input" type="file" accept=".vrm,.glb,model/gltf-binary" hidden />
-        <button id="load-vrm" class="wide" type="button">选择本地 VRM</button>
-        <button id="place-character" class="wide accent" type="button" disabled>放置角色 / 锁定锚点</button>
+      <section class="left-panel glass" aria-label="角色与沙盒控制">
+        <nav class="panel-tabs non-ar-only" role="tablist" aria-label="功能分页">
+          <button type="button" class="tab-btn active" data-tab="actors" role="tab" aria-selected="true">角色</button>
+          <button type="button" class="tab-btn" data-tab="wardrobe" role="tab" aria-selected="false">装扮</button>
+          <button type="button" class="tab-btn" data-tab="sandbox" role="tab" aria-selected="false">沙盒</button>
+          <button type="button" class="tab-btn" data-tab="theater" role="tab" aria-selected="false">剧场</button>
+          <button type="button" class="tab-btn" data-tab="studio" role="tab" aria-selected="false">拍摄</button>
+        </nav>
 
-        <div class="section-label">本地动画预览</div>
-        <input id="vrma-input" type="file" accept=".vrma" hidden />
-        <button id="load-vrma" class="wide" type="button" disabled>打开 VRMA 动画</button>
-        <div class="preview-controls" role="group" aria-label="动画预览控制">
-          <button id="pause-vrma" type="button" disabled>暂停</button>
-          <button id="stop-vrma" type="button" disabled>停止预览</button>
-        </div>
-        <div id="vrma-status" class="preview-status" role="status" aria-live="polite">请先载入 VRM 角色</div>
+        <!-- TAB 1: ACTORS / CORE -->
+        <div class="tab-pane active" data-pane="actors">
+          <input id="vrm-input" type="file" accept=".vrm,.glb,model/gltf-binary" hidden />
+          <input id="add-vrm-input" type="file" accept=".vrm,.glb,model/gltf-binary" hidden />
+          <div class="preview-controls">
+            <button id="load-vrm" type="button">载入/替换 VRM</button>
+            <button id="add-vrm" class="non-ar-only" type="button">+ 导入新角色</button>
+          </div>
+          <div id="roster-block" class="non-ar-only">
+            <div class="section-label">角色花名册（点选切换焦点）</div>
+            <div id="character-roster" class="roster-list"></div>
+            <div class="preview-controls">
+              <button id="clone-character" type="button" disabled>克隆当前</button>
+              <button id="remove-character" type="button" disabled>移除当前</button>
+            </div>
+            <label class="control-label" for="height-scale">身高比例 <output id="height-scale-value">1.00×</output></label>
+            <input class="preview-range" id="height-scale" type="range" min="0.45" max="2.10" step="0.05" value="1.00" disabled />
+            <label class="control-label" for="personality-mode">自主性格（电子养毛毛）</label>
+            <select id="personality-mode" disabled></select>
+            <label class="control-label" for="interact-mode">特色互动指令</label>
+            <select id="interact-mode" disabled>
+              <option value="normal">常规（按行为/性格运行）</option>
+              <option value="follow-leader">组队跟随前一位角色</option>
+              <option value="chase-ball">追球玩耍 · 踢沙滩球</option>
+              <option value="chase-laser">追逐逗猫激光笔</option>
+            </select>
+            <div class="preview-controls" style="margin-top:8px;">
+              <button id="sit-nearest-bench" type="button" disabled>就近坐长椅</button>
+              <button id="sync-group-dance" type="button" disabled>全员齐舞</button>
+            </div>
+          </div>
 
-        <div class="section-label">运动控制</div>
-        <label class="control-label" for="navigation-mode">抵达目标的方法</label>
-        <select id="navigation-mode"><option value="pathfinding">寻路模式 · 自动绕障</option><option value="direct">移动模式 · 沿直线</option></select>
-        <label class="control-label" for="locomotion-style">Locomotion 动作</label>
-        <select id="locomotion-style"></select>
-        <div id="locomotion-description" class="preview-status"></div>
-        <label class="check-row"><input id="procedural-bounce" type="checkbox" /> 程序动作上下起伏</label>
-        <div class="section-label">角色行为</div>
-        <select id="behavior-mode" aria-label="角色行为"></select>
-        <div id="behavior-description" class="preview-status"></div>
-        <div class="preview-controls"><button id="target-cursor" type="button">走到光标点</button><button id="stop-behavior" type="button">停止任务</button></div>
-        <div class="section-label">同地图特色场景</div>
-        <select id="demo-station" aria-label="演示场景"></select>
-        <div id="station-description" class="preview-status"></div>
-        <div class="preview-controls"><button id="start-station" type="button">演示此场景</button><button id="tour-stations" type="button">全部巡展</button></div>
-        <div id="preview-tools">
-        <div class="preview-controls"><button id="focus-character" type="button">聚焦角色</button><button id="pause-simulation" type="button">暂停演示</button></div>
-        <label class="check-row"><input id="follow-camera" type="checkbox" /> 环绕跟拍</label>
-        <label class="check-row"><input id="first-person" type="checkbox" /> 第一人称</label>
-        <div id="first-person-settings" hidden>
-          <label class="control-label" for="first-person-forward">前移 <output id="first-person-forward-value">0.12 m</output></label>
-          <input class="preview-range" id="first-person-forward" type="range" min="0.02" max="0.45" step="0.01" value="0.12" />
-          <label class="control-label" for="first-person-height">抬高 <output id="first-person-height-value">0.04 m</output></label>
-          <input class="preview-range" id="first-person-height" type="range" min="-0.10" max="0.20" step="0.01" value="0.04" />
+          <button id="place-character" class="wide accent" type="button" disabled style="margin-top:8px;">放置角色 / 锁定锚点</button>
+
+          <div class="section-label">本地动画预览</div>
+          <input id="vrma-input" type="file" accept=".vrma" hidden />
+          <button id="load-vrma" class="wide" type="button" disabled>打开 VRMA 动画</button>
+          <div class="preview-controls" role="group" aria-label="动画预览控制">
+            <button id="pause-vrma" type="button" disabled>暂停</button>
+            <button id="stop-vrma" type="button" disabled>停止预览</button>
+          </div>
+          <div id="vrma-status" class="preview-status" role="status" aria-live="polite">请先载入 VRM 角色</div>
+
+          <div class="section-label">运动控制</div>
+          <label class="control-label" for="navigation-mode">抵达目标的方法</label>
+          <select id="navigation-mode"><option value="pathfinding">寻路模式 · 自动绕障</option><option value="direct">移动模式 · 沿直线</option></select>
+          <label class="control-label" for="locomotion-style">Locomotion 动作</label>
+          <select id="locomotion-style"></select>
+          <div id="locomotion-description" class="preview-status"></div>
+          <label class="check-row"><input id="procedural-bounce" type="checkbox" /> 程序动作上下起伏</label>
+          <div class="section-label">角色行为</div>
+          <select id="behavior-mode" aria-label="角色行为"></select>
+          <div id="behavior-description" class="preview-status"></div>
+          <div class="preview-controls"><button id="target-cursor" type="button">走到光标点</button><button id="stop-behavior" type="button">停止任务</button></div>
+          <div class="section-label">同地图特色场景</div>
+          <select id="demo-station" aria-label="演示场景"></select>
+          <div id="station-description" class="preview-status"></div>
+          <div class="preview-controls"><button id="start-station" type="button">演示此场景</button><button id="tour-stations" type="button">全部巡展</button></div>
+          <div id="preview-tools">
+            <div class="preview-controls"><button id="focus-character" type="button">聚焦角色</button><button id="pause-simulation" type="button">暂停演示</button></div>
+            <label class="check-row"><input id="follow-camera" type="checkbox" /> 环绕跟拍</label>
+            <label class="check-row"><input id="first-person" type="checkbox" /> 第一人称</label>
+            <div id="first-person-settings" hidden>
+              <label class="control-label" for="first-person-forward">前移 <output id="first-person-forward-value">0.12 m</output></label>
+              <input class="preview-range" id="first-person-forward" type="range" min="0.02" max="0.45" step="0.01" value="0.12" />
+              <label class="control-label" for="first-person-height">抬高 <output id="first-person-height-value">0.04 m</output></label>
+              <input class="preview-range" id="first-person-height" type="range" min="-0.10" max="0.20" step="0.01" value="0.04" />
+            </div>
+            <label class="control-label" for="arm-spread">双臂外展偏移 <output id="arm-spread-value">0°</output></label>
+            <input class="preview-range" id="arm-spread" type="range" min="0" max="40" step="1" value="0" />
+            <label class="control-label" for="simulation-speed">演示播放速度</label>
+            <select id="simulation-speed"><option value="1">正常速度</option><option value="0.5">半速 · 0.5×</option><option value="0.25">慢放 · 0.25×</option></select>
+            <label class="check-row"><input id="gizmo-enabled" type="checkbox" /> Gizmo 移动角色</label>
+            <label class="check-row"><input id="gizmo-snap" type="checkbox" /> 吸附到 0.25 m 网格</label>
+            <div id="character-position" class="preview-status">尚未载入角色</div>
+            <button id="undo-transform" class="wide" type="button" disabled>撤销上次拖动</button>
+          </div>
+          <div id="task-status" class="preview-status" role="status"></div>
+          <p id="status-copy">双击地面设目标 · 点击角色脑袋可摸头 · 戳身体有惊喜反应。</p>
         </div>
-        <label class="control-label" for="arm-spread">双臂外展偏移 <output id="arm-spread-value">0°</output></label>
-        <input class="preview-range" id="arm-spread" type="range" min="0" max="40" step="1" value="0" />
-        <label class="control-label" for="simulation-speed">演示播放速度</label>
-        <select id="simulation-speed"><option value="1">正常速度</option><option value="0.5">半速 · 0.5×</option><option value="0.25">慢放 · 0.25×</option></select>
-        <label class="check-row"><input id="gizmo-enabled" type="checkbox" /> Gizmo 移动角色</label>
-        <label class="check-row"><input id="gizmo-snap" type="checkbox" /> 吸附到 0.25 m 网格</label>
-        <div id="character-position" class="preview-status">尚未载入角色</div>
-        <button id="undo-transform" class="wide" type="button" disabled>撤销上次拖动</button>
-        <div class="preview-status">拖动三轴或平面手柄；Esc 取消当前拖动。</div>
+
+        <!-- TAB 2: WARDROBE (PROPS & POSE EDITOR) -->
+        <div class="tab-pane non-ar-only" data-pane="wardrobe">
+          <div class="section-label">轻量几何小道具（点击穿戴/卸下）</div>
+          <div id="prop-grid" class="chip-grid"></div>
+          <div class="section-label">自定义 .glb 骨骼挂件</div>
+          <input id="custom-prop-input" type="file" accept=".glb,.gltf" hidden />
+          <label class="control-label" for="custom-prop-bone">挂载位置</label>
+          <select id="custom-prop-bone"></select>
+          <div class="preview-controls" style="margin-top:7px;">
+            <button id="load-custom-prop" type="button">挂载 GLB</button>
+            <button id="clear-custom-prop" type="button">卸下 GLB</button>
+          </div>
+          <div id="custom-prop-status" class="preview-status">未挂载自定义挂件</div>
+
+          <div class="section-label">自由摆拍 & 半身姿态覆盖</div>
+          <label class="control-label" for="pose-preset">快捷姿势预设</label>
+          <select id="pose-preset"></select>
+          <label class="check-row"><input id="pose-upper-only" type="checkbox" checked /> 行走时仅覆盖上半身（边走边挥手/举剑）</label>
+          <label class="control-label" for="pose-joint">微调关节</label>
+          <select id="pose-joint"></select>
+          <label class="control-label" for="pose-x">俯仰 X <output id="pose-x-val">0°</output></label>
+          <input class="preview-range" id="pose-x" type="range" min="-95" max="95" step="1" value="0" />
+          <label class="control-label" for="pose-y">偏航 Y <output id="pose-y-val">0°</output></label>
+          <input class="preview-range" id="pose-y" type="range" min="-95" max="95" step="1" value="0" />
+          <label class="control-label" for="pose-z">翻滚 Z <output id="pose-z-val">0°</output></label>
+          <input class="preview-range" id="pose-z" type="range" min="-95" max="95" step="1" value="0" />
+          <div class="preview-controls" style="margin-top:8px;">
+            <button id="pose-mirror" type="button">左右镜像</button>
+            <button id="pose-reset" type="button">归零姿势</button>
+          </div>
+          <div class="preview-controls" style="margin-top:6px;">
+            <button id="pose-export" type="button">导出 JSON</button>
+            <button id="pose-import" type="button">导入 JSON</button>
+          </div>
         </div>
-        <div id="task-status" class="preview-status" role="status"></div>
-        <p id="status-copy">请先选择本地 VRM。双击地面设置目标，或使用 Gizmo 移动角色。</p>
+
+        <!-- TAB 3: SANDBOX (ATMOSPHERE, WIND, BUILDER, TOYS, AUDIO) -->
+        <div class="tab-pane non-ar-only" data-pane="sandbox">
+          <div class="section-label">环境氛围与地图</div>
+          <label class="control-label" for="atmosphere-preset">昼夜 / 场景主题</label>
+          <select id="atmosphere-preset">
+            <option value="day">晴朗午后 · 运动实验公园</option>
+            <option value="morning">清晨薄雾 · 温柔晨光</option>
+            <option value="sunset">橘色日落 · 黄昏余晖</option>
+            <option value="night">星夜萤火 · 路灯夜景</option>
+            <option value="studio">纯净摄影棚 · 无干扰布景</option>
+          </select>
+          <label class="check-row"><input id="smart-auto-gait" type="checkbox" checked /> 智能地形感知（进水自动涉水/钻洞爬行）</label>
+          <input id="custom-map-input" type="file" accept=".glb,.gltf" hidden />
+          <div class="preview-controls">
+            <button id="load-custom-map" type="button">导入 .glb 地图</button>
+            <button id="clear-custom-map" type="button" disabled>恢复公园</button>
+          </div>
+          <div id="custom-map-status" class="preview-status">当前：精细化运动实验公园</div>
+
+          <div class="section-label">微风与物理摇摆（VRM SpringBone）</div>
+          <label class="control-label" for="wind-mode">风场模式</label>
+          <select id="wind-mode">
+            <option value="breeze">轻柔微风</option>
+            <option value="gust">自然阵风</option>
+            <option value="storm">大风呼啸</option>
+            <option value="off">无风静止</option>
+          </select>
+          <label class="control-label" for="wind-strength">风力强度 <output id="wind-strength-val">0.45</output></label>
+          <input class="preview-range" id="wind-strength" type="range" min="0" max="2.5" step="0.05" value="0.45" />
+          <label class="control-label" for="wind-dir">风向角度 <output id="wind-dir-val">35°</output></label>
+          <input class="preview-range" id="wind-dir" type="range" min="0" max="360" step="5" value="35" />
+          <label class="check-row"><input id="park-fan-toggle" type="checkbox" /> 放置广场小电风扇（定向吹耳/吹尾巴）</label>
+
+          <div class="section-label">公园互动玩具</div>
+          <div class="preview-controls">
+            <button id="laser-toggle" type="button">逗猫激光笔 (L)</button>
+            <button id="reset-balls" type="button">重置沙滩球</button>
+          </div>
+          <div class="preview-status">广场西侧新增弹性蹦床，踩上去即可起飞！</div>
+
+          <div class="section-label">沙盒障碍建造器（实时 A* 绕障）</div>
+          <select id="builder-kind"></select>
+          <div class="preview-controls" style="margin-top:7px;">
+            <button id="builder-spawn" type="button">放置到光标处</button>
+            <button id="builder-rotate" type="button">旋转 45°</button>
+          </div>
+          <div class="preview-controls" style="margin-top:6px;">
+            <button id="builder-gizmo" type="button">拖动选中摆件</button>
+            <button id="builder-delete" type="button">删除选中</button>
+          </div>
+          <button id="builder-clear" class="wide" type="button" style="margin-top:6px;">清空全部自建摆件</button>
+
+          <div class="section-label">脚步声与环境音效</div>
+          <label class="control-label" for="sound-volume">音效音量 <output id="sound-volume-val">55%</output></label>
+          <input class="preview-range" id="sound-volume" type="range" min="0" max="100" step="5" value="55" />
+          <label class="check-row"><input id="ambience-toggle" type="checkbox" /> 公园环境白噪音（风声 / 鸟鸣 / 夜虫）</label>
+        </div>
+
+        <!-- TAB 4: THEATER (DIALOGUE, DIRECTOR, MINIGAMES) -->
+        <div class="tab-pane non-ar-only" data-pane="theater">
+          <div class="section-label">人味台词小剧场（自动对视+口型）</div>
+          <select id="dialogue-script"></select>
+          <div id="dialogue-subtitle" class="preview-status"></div>
+          <div class="preview-controls">
+            <button id="dialogue-play" class="accent" type="button">开演！</button>
+            <button id="dialogue-stop" type="button">停止对话</button>
+          </div>
+          <div class="inline-form">
+            <input id="custom-line-input" type="text" placeholder="让当前角色说一句话…" maxlength="60" />
+            <button id="custom-line-say" type="button">说</button>
+          </div>
+          <div id="dialogue-status" class="preview-status">未播放小剧场</div>
+
+          <div class="section-label">多角色路点导演脚本</div>
+          <div class="preview-status">把角色移到目标位，可附加一句台词后记录路点，支持多角色同步回放。</div>
+          <input id="cue-dialogue-input" class="text-input" type="text" placeholder="抵达该路点时的台词（可选）" maxlength="48" />
+          <div class="preview-controls" style="margin-top:6px;">
+            <button id="cue-add" type="button">+ 记录当前路点</button>
+            <button id="cue-clear" type="button">清空剧本</button>
+          </div>
+          <div class="preview-controls" style="margin-top:6px;">
+            <button id="cue-play" class="accent" type="button">全员开拍</button>
+            <button id="cue-stop" type="button">停止拍摄</button>
+          </div>
+          <div id="cue-list" class="cue-list"></div>
+
+          <div class="section-label">公园趣味小游戏</div>
+          <div class="chip-grid">
+            <button id="game-red-light" type="button">一二三木头人</button>
+            <button id="game-wacky-race" type="button">离谱运动会</button>
+            <button id="game-star-hunt" type="button">公园集星探索</button>
+            <button id="game-stop" type="button">结束小游戏</button>
+          </div>
+          <div id="minigame-status" class="preview-status">未开启小游戏</div>
+        </div>
+
+        <!-- TAB 5: STUDIO & MEDIA (PHOTO, FILTER, CINEMATIC, AUDIO, WEBCAM) -->
+        <div class="tab-pane non-ar-only" data-pane="studio">
+          <div class="section-label">纯净摄影棚 & 导出</div>
+          <button id="enter-photo-mode" class="wide accent" type="button">进入纯净拍照模式 (H)</button>
+          <div class="preview-controls">
+            <button id="export-png" type="button">高清 PNG</button>
+            <button id="export-transparent-png" type="button">透明立绘</button>
+          </div>
+          <button id="record-webm" class="wide" type="button" style="margin-top:6px;">录制 WebM 短视频</button>
+
+          <label class="control-label" for="camera-fov">镜头焦距 FOV <output id="camera-fov-val">60°</output></label>
+          <input class="preview-range" id="camera-fov" type="range" min="24" max="85" step="1" value="60" />
+          <label class="check-row"><input id="studio-rim-light" type="checkbox" /> 角色专属补光 / 轮廓光</label>
+          <label class="control-label" for="visual-filter">画面风格滤镜</label>
+          <select id="visual-filter"></select>
+          <label class="control-label" for="cinematic-camera">电影感运镜预设</label>
+          <select id="cinematic-camera">
+            <option value="off">关闭（自由控制）</option>
+            <option value="bullet-time">子弹时间 · 0.25× 360° 环绕</option>
+            <option value="low-angle">低角度仰拍 · 动感跟跑</option>
+          </select>
+
+          <div class="section-label">麦克风 & 音乐实时口型 / 律动</div>
+          <input id="music-input" type="file" accept="audio/*" hidden />
+          <div class="preview-controls">
+            <button id="mic-toggle" type="button">开启麦克风口型</button>
+            <button id="load-music" type="button">导入音乐 MP3</button>
+          </div>
+          <div class="preview-controls" style="margin-top:6px;">
+            <button id="pause-music" type="button" disabled>暂停音乐</button>
+            <button id="stop-music" type="button" disabled>停止音乐</button>
+          </div>
+          <label class="check-row"><input id="beat-dance-toggle" type="checkbox" checked /> 随音乐鼓点自动跳律动步</label>
+          <div id="audio-driver-status" class="preview-status">未连接麦克风或音乐</div>
+
+          <div class="section-label">本地摄像头面部追踪（纯本地）</div>
+          <button id="webcam-toggle" class="wide" type="button">开启本地摄像头动捕</button>
+          <div id="webcam-status" class="preview-status">画面仅在本地浏览器处理，不会上传</div>
+        </div>
       </section>
 
       <section id="debug-panel" class="debug-panel glass" hidden>
@@ -135,8 +354,8 @@
       <button id="jump" class="jump-button" type="button" disabled>跳跃</button>
 
       <div class="desktop-help glass">
-        <b>调试操作</b>
-        <span>WASD / QE 相机 · 拖动转向 · 双击地面设目标 · Gizmo 三轴拖动</span>
+        <b>操作提示</b>
+        <span>WASD/QE 相机 · 双击地面走过去 · 点击角色摸头/戳一戳 · L 激光笔 · H 纯净拍照</span>
       </div>
 
       <div id="toast" class="toast" role="status" aria-live="polite"></div>

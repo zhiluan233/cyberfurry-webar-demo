@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import type { LocomotionStyle } from './locomotion';
+
+export type SurfaceType = 'grass' | 'stone' | 'wood' | 'water' | 'sand' | 'track';
 
 export interface DemoStation {
   id: string;
@@ -11,10 +14,29 @@ export interface DemoStation {
   cameraPosition: THREE.Vector3;
 }
 
+export interface BenchSpot {
+  id: string;
+  label: string;
+  position: THREE.Vector3;
+  yaw: number;
+}
+
+export interface TrampolineSpot {
+  position: THREE.Vector3;
+  radius: number;
+  bounceVelocity: number;
+  matMesh: THREE.Mesh;
+}
+
 export interface NatureSceneResult {
   group: THREE.Group;
   colliders: THREE.Mesh[];
   stations: DemoStation[];
+  benches: BenchSpot[];
+  trampolines: TrampolineSpot[];
+  getSurfaceType: (position: THREE.Vector3) => SurfaceType;
+  getSuggestedGait: (position: THREE.Vector3, previousY?: number) => LocomotionStyle | null;
+  updateEnvironment: (time: number, delta: number, windStrength: number, windAngleRad: number, isNight: boolean) => void;
 }
 
 const point = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
@@ -26,26 +48,177 @@ function ellipseRoute(x: number, z: number, rx: number, rz: number, count = 24, 
   });
 }
 
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+function createProceduralTexture(
+  kind: 'grass' | 'sand' | 'stone' | 'wood' | 'track',
+  repeatX: number,
+  repeatY: number,
+): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const rand = seededRandom(kind.charCodeAt(0) * 9973 + repeatX * 31);
+
+  if (kind === 'grass') {
+    ctx.fillStyle = '#68936d';
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 1600; i += 1) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const shade = rand();
+      ctx.fillStyle = shade > 0.65 ? 'rgba(136,184,132,0.34)' : shade > 0.3 ? 'rgba(72,118,82,0.3)' : 'rgba(104,154,108,0.28)';
+      ctx.fillRect(x, y, 2, 4 + rand() * 5);
+    }
+  } else if (kind === 'sand') {
+    ctx.fillStyle = '#cfc7ab';
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 2000; i += 1) {
+      const x = rand() * size;
+      const y = rand() * size;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(246,239,218,0.35)' : 'rgba(155,142,112,0.24)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+  } else if (kind === 'stone') {
+    ctx.fillStyle = '#cfd6cb';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(116,134,126,0.35)';
+    ctx.lineWidth = 3;
+    const step = 64;
+    for (let y = 0; y < size; y += step) {
+      const offset = (y / step) % 2 ? step / 2 : 0;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+      for (let x = offset; x < size; x += step) {
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + step); ctx.stroke();
+      }
+    }
+    for (let i = 0; i < 650; i += 1) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(92,112,106,0.14)';
+      ctx.fillRect(rand() * size, rand() * size, 3, 3);
+    }
+  } else if (kind === 'wood') {
+    ctx.fillStyle = '#a5744e';
+    ctx.fillRect(0, 0, size, size);
+    for (let y = 0; y < size; y += 32) {
+      ctx.fillStyle = y % 64 === 0 ? 'rgba(130,85,54,0.22)' : 'rgba(182,134,94,0.15)';
+      ctx.fillRect(0, y, size, 30);
+      ctx.fillStyle = 'rgba(72,46,29,0.45)';
+      ctx.fillRect(0, y + 30, size, 2);
+    }
+    for (let i = 0; i < 240; i += 1) {
+      ctx.fillStyle = 'rgba(78,49,30,0.12)';
+      ctx.fillRect(0, rand() * size, size, 1.5);
+    }
+  } else if (kind === 'track') {
+    ctx.fillStyle = '#688c9b';
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 1800; i += 1) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(196,222,230,0.22)' : 'rgba(54,82,94,0.24)';
+      ctx.fillRect(rand() * size, rand() * size, 2, 2);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  return texture;
+}
+
+function createWaterMaterial(): { material: THREE.Material; uniforms: { uTime: { value: number }; uNight: { value: number } } | null } {
+  if (typeof document === 'undefined') {
+    return {
+      material: new THREE.MeshStandardMaterial({ color: 0x5eb6bf, roughness: 0.2, metalness: 0.08, transparent: true, opacity: 0.66, depthWrite: false }),
+      uniforms: null,
+    };
+  }
+  const uniforms = {
+    uTime: { value: 0 },
+    uNight: { value: 0 },
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      uniform float uTime;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float wave = sin(pos.x * 5.0 + uTime * 2.1) * cos(pos.y * 5.0 - uTime * 1.7) * 0.015;
+        pos.z += wave;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      uniform float uTime;
+      uniform float uNight;
+      void main() {
+        vec2 centered = (vUv - 0.5) * 2.0;
+        float dist = length(centered);
+        float ripple1 = sin(dist * 18.0 - uTime * 3.0) * 0.5 + 0.5;
+        float ripple2 = sin((centered.x * 9.0 + centered.y * 7.0) + uTime * 2.2) * 0.5 + 0.5;
+        float caustic = smoothstep(0.68, 0.98, ripple1 * 0.55 + ripple2 * 0.45);
+        vec3 dayShallow = vec3(0.37, 0.76, 0.80);
+        vec3 dayDeep = vec3(0.20, 0.54, 0.64);
+        vec3 nightShallow = vec3(0.14, 0.34, 0.46);
+        vec3 nightDeep = vec3(0.06, 0.16, 0.28);
+        vec3 base = mix(mix(dayDeep, dayShallow, smoothstep(0.2, 0.95, dist)), mix(nightDeep, nightShallow, smoothstep(0.2, 0.95, dist)), uNight);
+        vec3 foam = mix(vec3(0.84, 0.97, 0.98), vec3(0.45, 0.82, 0.92), uNight);
+        float rim = smoothstep(0.86, 0.99, dist);
+        vec3 color = mix(base, foam, caustic * 0.28 + rim * 0.38);
+        float alpha = mix(0.64, 0.80, rim);
+        gl_FragColor = vec4(color, alpha);
+      }
+    `,
+  });
+  return { material, uniforms };
+}
+
 /** A continuous, metre-scale park. Only solid surfaces enter the collision world. */
 export function createNatureScene(): NatureSceneResult {
   const group = new THREE.Group();
   group.name = 'Locomotion garden · 运动实验公园';
   const colliders: THREE.Mesh[] = [];
   const stations: DemoStation[] = [];
-  const material = (color: number, roughness = 0.92) => new THREE.MeshStandardMaterial({ color, roughness });
-  const grass = material(0x709974);
-  const darkGrass = material(0x527e60);
-  const sand = material(0xcec7ac);
-  const stone = material(0xa7b9b5);
-  const paleStone = material(0xd3d9cd);
-  const slate = material(0x38585f);
-  const wood = material(0xa6744f);
-  const darkWood = material(0x72533e);
-  const metal = material(0x3c6666, 0.6);
-  const white = material(0xe5eee3);
-  const coral = material(0xe39a77);
-  const mint = material(0x94d7b9);
-  const trackMaterial = material(0x6b8e9d);
+  const benches: BenchSpot[] = [];
+  const trampolines: TrampolineSpot[] = [];
+
+  const grassTex = createProceduralTexture('grass', 18, 18);
+  const sandTex = createProceduralTexture('sand', 8, 8);
+  const stoneTex = createProceduralTexture('stone', 5, 5);
+  const woodTex = createProceduralTexture('wood', 2, 2);
+  const trackTex = createProceduralTexture('track', 6, 6);
+
+  const material = (color: number, roughness = 0.92, map: THREE.Texture | null = null) =>
+    new THREE.MeshStandardMaterial(map ? { color: 0xffffff, map, roughness } : { color, roughness });
+
+  const grass = material(0x709974, 0.95, grassTex);
+  const darkGrass = material(0x527e60, 0.93);
+  const sand = material(0xcec7ac, 0.94, sandTex);
+  const stone = material(0xa7b9b5, 0.86);
+  const paleStone = material(0xd3d9cd, 0.84, stoneTex);
+  const slate = material(0x38585f, 0.8);
+  const wood = material(0xa6744f, 0.84, woodTex);
+  const darkWood = material(0x72533e, 0.88);
+  const metal = material(0x3c6666, 0.45);
+  const white = material(0xe5eee3, 0.72);
+  const coral = material(0xe39a77, 0.75);
+  const mint = material(0x94d7b9, 0.72);
+  const trackMaterial = material(0x6b8e9d, 0.88, trackTex);
 
   const add = <T extends THREE.Mesh>(mesh: T, solid = false): T => {
     mesh.castShadow = solid;
@@ -85,7 +258,6 @@ export function createNatureScene(): NatureSceneResult {
     return add(mesh, solid);
   };
   const sign = (x: number, z: number, title: string, subtitle: string, color = '#b6dfcb') => {
-    // The geometry can also be validated in Node without requiring a canvas implementation.
     if (typeof document === 'undefined') return;
     const canvas = document.createElement('canvas');
     canvas.width = 768;
@@ -109,7 +281,9 @@ export function createNatureScene(): NatureSceneResult {
     add(board);
     pole(x, z, 1.25, 0.045, metal);
   };
-  const bench = (x: number, z: number, yaw = 0) => {
+  let benchIndex = 0;
+  const bench = (x: number, z: number, yaw = 0, label?: string) => {
+    benchIndex += 1;
     const benchGroup = new THREE.Group();
     const pieces = [
       [0, 0.44, 0, 1.65, 0.12, 0.52, wood],
@@ -123,12 +297,19 @@ export function createNatureScene(): NatureSceneResult {
       piece.castShadow = true;
       piece.receiveShadow = true;
       piece.userData.isEnvironmentCollider = true;
+      piece.userData.benchId = `bench-${benchIndex}`;
       colliders.push(piece);
       benchGroup.add(piece);
     }
     benchGroup.position.set(x, 0, z);
     benchGroup.rotation.y = yaw;
     group.add(benchGroup);
+    benches.push({
+      id: `bench-${benchIndex}`,
+      label: label ?? `公园长椅 ${benchIndex}`,
+      position: new THREE.Vector3(x + Math.sin(yaw) * 0.06, 0.5, z + Math.cos(yaw) * 0.06),
+      yaw,
+    });
   };
   const planter = (x: number, z: number, w: number, d: number, height = 0.65) => {
     box(x, height / 2, z, w, height, d, paleStone);
@@ -160,8 +341,8 @@ export function createNatureScene(): NatureSceneResult {
   });
   line(eightRoute.map(p => p.clone().setY(0.035)), 0xb2bda8, 0.018);
   sign(-3.8, 4.5, '运动实验公园', 'LOCOMOTION GARDEN · 21 种步态');
-  bench(-4.3, 1.7, Math.PI / 2);
-  bench(4.3, 1.7, -Math.PI / 2);
+  bench(-4.3, 1.7, Math.PI / 2, '广场西长椅');
+  bench(4.3, 1.7, -Math.PI / 2, '广场东长椅');
   station({ id: 'garden-walk', label: '漫步 · 中央广场', description: '平坦步道观察脚掌落地、膝盖缓冲和手臂反向摆动。', style: 'walk', waypoints: [point(-2.7, 3), point(-2.7, -2.7), point(2.7, -2.7), point(2.7, 3)], cameraPosition: point(8, 11, 7) });
   station({ id: 'garden-march', label: '行进 · 仪仗步道', description: '高抬膝与屈肘摆臂，沿广场南侧整齐行进。', style: 'march', waypoints: [point(-3, 5.8), point(3, 5.8), point(3, 3)], cameraPosition: point(7, 11, 5) });
   station({ id: 'garden-dance', label: '舞步 · 广场舞台', description: '低重心侧移、交替点步与手臂节奏，观察全身协调。', style: 'dance', waypoints: ellipseRoute(0, 0, 1.8, 1.8), cameraPosition: point(6, 8, 4) });
@@ -183,7 +364,7 @@ export function createNatureScene(): NatureSceneResult {
   path(-15.15, 0.28, 1.8, 0.12, white).position.y = 0.04;
   for (let i = 0; i < 5; i += 1) pole(-11, -3 + i * 1.5, 0.36, 0.08, coral, 0, false);
   sign(-16.8, -6.9, '01 / 环形跑道', 'RUN · SPRINT · 步频与腾空');
-  bench(-17.8, 1.7, Math.PI / 2);
+  bench(-17.8, 1.7, Math.PI / 2, '跑道休息椅');
   station({ id: 'track-run', label: '跑步 · 林间跑道', description: '完整椭圆赛道，观察前倾、屈肘、后蹬与腾空。', style: 'run', waypoints: ellipseRoute(-11, 0, 4.2, 7.3), cameraPosition: point(-20, 11, 10) });
   station({ id: 'track-sprint', label: '冲刺 · 外圈加速', description: '大幅摆臂、高抬腿与更长腾空阶段。', style: 'sprint', waypoints: ellipseRoute(-11, 0, 4.7, 7.8), cameraPosition: point(-21, 4, 7) });
 
@@ -259,20 +440,23 @@ export function createNatureScene(): NatureSceneResult {
     planter(13, z, 1.35, 1.4, 1.05);
   }
   for (let i = 0; i < 9; i += 1) disk(6.5 + i * 0.65, -0.15, 0.13, mint, 0.027);
-  bench(15.6, -2.1);
-  bench(8.7, -2.1);
+  bench(15.6, -2.1, 0, '静谧花园东椅');
+  bench(8.7, -2.1, 0, '静谧花园西椅');
   sign(17.4, 5.7, '06 / 静谧花园', 'SNEAK · TIPTOE · RECOVERY');
   station({ id: 'sneak-cover', label: '潜行 · 花箱掩体', description: '在高低花箱之间保持弯膝、内收手臂与轻柔落脚。', style: 'sneak', waypoints: [point(7, -0.1), point(7, 5), point(11, 5), point(11, -0.1), point(15.2, -0.1), point(15.2, 5)], cameraPosition: point(20, 10, 7) });
   station({ id: 'tiptoe-path', label: '踮脚 · 静音步道', description: '前脚掌着地、脚跟抬起，观察踝关节与微屈膝。', style: 'tiptoe', waypoints: [point(6.5, -0.15), point(11.7, -0.15)], cameraPosition: point(15, 6, 4) });
   station({ id: 'recovery-walk', label: '跛行 · 康复步道', description: '一侧短支撑、另一侧补偿步幅，配合上身轻微侧倾。', style: 'limping', waypoints: [point(6, -4.5), point(16.5, -4.5)], cameraPosition: point(14, 2, 4.5) });
 
-  // Water is transparent decoration; the continuous ground is the real pond bottom.
+  // Water is transparent animated decoration; the continuous ground is the real pond bottom.
   const pondBed = disk(12.1, 12.1, 1, material(0x5e978e), 0.018);
   pondBed.scale.set(4.5, 3.3, 1);
-  const waterMaterial = new THREE.MeshStandardMaterial({ color: 0x5eb6bf, roughness: 0.2, metalness: 0.08, transparent: true, opacity: 0.66, depthWrite: false });
-  const water = disk(12.1, 12.1, 1, waterMaterial, 0.36);
+  const { material: waterMaterial, uniforms: waterUniforms } = createWaterMaterial();
+  const water = new THREE.Mesh(new THREE.CircleGeometry(1, 48), waterMaterial);
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(12.1, 0.36, 12.1);
   water.scale.set(4.5, 3.3, 1);
   water.name = 'Shallow swimming pond · water 0.36m / bed 0m';
+  group.add(water);
   line(ellipseRoute(12.1, 12.1, 4.58, 3.38, 72, 0.045), 0xa5b6a4, 0.08);
   for (let i = 0; i < 10; i += 1) {
     const angle = i / 10 * Math.PI;
@@ -285,7 +469,7 @@ export function createNatureScene(): NatureSceneResult {
     lily.scale.y = 0.7;
   }
   sign(17.7, 8.6, '07 / 浅水湿地', 'SWIM · WADE · 水中姿态');
-  station({ id: 'pond-swim', label: '游泳 · 浅水湿地', description: '水平身体姿态、轮流划臂与屈膝打水；水面为演示材质。', style: 'swim', traversal: 'swim', waypoints: ellipseRoute(12.1, 12.1, 2.9, 1.7, 24, 0.12), cameraPosition: point(20, 20, 7) });
+  station({ id: 'pond-swim', label: '游泳 · 浅水湿地', description: '水平身体姿态、轮流划臂与屈膝打水；水面为动态水波材质。', style: 'swim', traversal: 'swim', waypoints: ellipseRoute(12.1, 12.1, 2.9, 1.7, 24, 0.12), cameraPosition: point(20, 20, 7) });
   station({ id: 'pond-wade', label: '涉水 · 湿地岸线', description: '高抬膝跨过水面，前伸手臂维持平衡，脚落在真实池底。', style: 'wade', waypoints: [point(9.5, 11.3), point(14.9, 11.3), point(14.9, 12.6), point(9.5, 12.6)], cameraPosition: point(19, 18, 5) });
 
   // The 0.76 m balance beam accommodates a default capsule and has 0.20 m approach steps.
@@ -323,8 +507,28 @@ export function createNatureScene(): NatureSceneResult {
   station({ id: 'court-strafe-right', label: '右侧移 · 多向练习场', description: '镜像侧移节奏，观察领步腿与跟随腿的不同落脚阶段。', style: 'strafe-right', waypoints: [point(-10, -12.4), point(-16, -12.4)], cameraPosition: point(-13, -7, 4.5) });
   station({ id: 'court-skate', label: '滑行 · 椭圆练习场', description: '交替向外蹬腿、屈膝滑行与上身侧向重心转移。', style: 'skate', waypoints: ellipseRoute(-13, -13.5, 3.45, 2.15), cameraPosition: point(-20, -6, 7) });
 
-  // Behavior stations provide [spawn, optional focus], not a prerecorded movement route.
-  // Every planner is demonstrated in the same central interaction plaza or navigation garden.
+  // Interactive Trampoline in open grassy area (-5.8, 5.8), completely clear of all demo routes.
+  const trampPos = new THREE.Vector3(-5.8, 0, 5.8);
+  const trampRim = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.09, 10, 28), coral);
+  trampRim.rotation.x = Math.PI / 2;
+  trampRim.position.set(trampPos.x, 0.24, trampPos.z);
+  add(trampRim, false);
+  const trampMat = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1, 1.1, 0.14, 24),
+    new THREE.MeshStandardMaterial({ color: 0x264b54, roughness: 0.72 }),
+  );
+  trampMat.position.set(trampPos.x, 0.17, trampPos.z);
+  trampMat.name = 'Park trampoline mat';
+  add(trampMat, true);
+  const trampRing = disk(trampPos.x, trampPos.z, 0.58, mint, 0.246);
+  trampRing.name = 'Trampoline target ring';
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2;
+    pole(trampPos.x + Math.cos(a) * 1.12, trampPos.z + Math.sin(a) * 1.12, 0.24, 0.04, metal, 0, false);
+  }
+  trampolines.push({ position: trampPos, radius: 1.05, bounceVelocity: 6.4, matMesh: trampMat });
+
+  // Behavior stations
   for (const x of [-2.5, 2.5]) for (const z of [-2.5, 2.5]) disk(x, z, 0.14, coral, 0.03);
   sign(4.2, 4.8, '10 / 行为互动广场', '15 种行为 · 移动相机 / 双击目标');
   station({ id: 'behavior-manual', label: '手动 · 自由探索', description: '使用方向键或屏幕摇杆移动角色；拖动场景调整视角，也可开启 Gizmo 放置角色。', style: 'walk', behavior: 'manual', waypoints: [point(0, 0)], cameraPosition: point(6, 8, 6) });
@@ -343,7 +547,7 @@ export function createNatureScene(): NatureSceneResult {
   station({ id: 'behavior-escort', label: '侧方伴行 · 陪伴练习', description: '移动相机，角色会根据玩家前进方向保持在侧后方，随玩家转弯调整位置。', style: 'walk', behavior: 'escort', waypoints: [point(-2.5, 0)], cameraPosition: point(0, 3, 5.5) });
   station({ id: 'behavior-search', label: '扩圈搜索 · 三环巡视', description: '以广场中心为原点，从内向外检查三圈路点，再返回中央重新搜索。', style: 'walk', behavior: 'search', waypoints: [point(0, 0)], cameraPosition: point(8, 10, 9) });
 
-  // Perimeter planting keeps the demonstration routes clear and the central floor predictable.
+  // Perimeter trees with multi-tier stylized foliage crowns
   const foliage = [0x477c5b, 0x548966, 0x679976].map(color => material(color));
   for (let i = 0; i < 28; i += 1) {
     const angle = i / 28 * Math.PI * 2;
@@ -353,12 +557,159 @@ export function createNatureScene(): NatureSceneResult {
     if (Math.abs(x) < 4 && z > 0) continue;
     const height = 2 + i % 4 * 0.18;
     pole(x, z, height, 0.17, darkWood);
-    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 0), foliage[i % 3]);
+    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 1), foliage[i % 3]);
     crown.position.set(x, height + 0.57, z);
-    crown.scale.y = 1.25;
+    crown.scale.y = 1.18;
     crown.rotation.y = i * 0.7;
     add(crown).castShadow = true;
+    const topCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.68, 1), foliage[(i + 1) % 3]);
+    topCrown.position.set(x + Math.cos(i) * 0.22, height + 1.45, z + Math.sin(i) * 0.22);
+    add(topCrown).castShadow = true;
   }
+
+  // Stylized Park Lampposts (non-solid decorative posts placed cleanly along outer borders)
+  const lampBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xfff5d6,
+    emissive: 0xffd27d,
+    emissiveIntensity: 0.2,
+    roughness: 0.3,
+  });
+  const lampCoords: Array<[number, number]> = [
+    [-4.8, -4.6], [4.8, -4.6], [-4.8, 4.6], [4.8, 4.6],
+    [-16.4, -3.5], [-16.4, 5.2], [7.2, 8.6], [16.9, 13.8],
+    [7.4, -14.8], [-5.2, -16.8],
+  ];
+  for (const [lx, lz] of lampCoords) {
+    pole(lx, lz, 2.9, 0.055, metal, 0, false);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.16, 6), metal);
+    cap.position.set(lx, 3.08, lz);
+    add(cap, false);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), lampBulbMat);
+    bulb.position.set(lx, 2.92, lz);
+    group.add(bulb);
+  }
+  const nightLights: THREE.PointLight[] = [
+    new THREE.PointLight(0xffcf78, 0, 18, 1.5),
+    new THREE.PointLight(0xffcf78, 0, 16, 1.5),
+    new THREE.PointLight(0x88e6ff, 0, 16, 1.5),
+  ];
+  nightLights[0].position.set(0, 3.2, 0);
+  nightLights[1].position.set(-11, 3.2, 0);
+  nightLights[2].position.set(12.1, 2.8, 12.1);
+  for (const nl of nightLights) group.add(nl);
+
+  // Instanced Grass Tufts, Wildflowers, and Decorative Pebbles (only 3 draw calls total!)
+  const rand = seededRandom(20261206);
+  const isClearMeadow = (x: number, z: number): boolean => {
+    if (Math.abs(x) < 3.2 || Math.abs(z) < 2.8) return false; // main cross paths
+    if (Math.hypot(x, z) < 5.0) return false; // central plaza
+    if (Math.hypot((x + 11) / 5.6, z / 8.7) < 1) return false; // track
+    if (x > -5.2 && x < 5.2 && z < -5.8 && z > -17.5) return false; // maze
+    if (x > 7.5 && x < 17.5 && z < -4.8 && z > -16.5) return false; // stairs + ladder
+    if (x > -1.5 && x < 6.0 && z > 7.2 && z < 15.2) return false; // tunnel + arches
+    if (x > 5.8 && x < 17.5 && z > -1.2 && z < 6.2) return false; // quiet garden
+    if (Math.hypot((x - 12.1) / 5.0, (z - 12.1) / 3.8) < 1) return false; // pond
+    if (x > -17.2 && x < -4.5 && z > 9.5 && z < 16.5) return false; // balance + hop stones
+    if (x > -18 && x < -8 && z > -17 && z < -9.5) return false; // court
+    if (Math.hypot(x - trampPos.x, z - trampPos.z) < 1.8) return false; // trampoline
+    return true;
+  };
+
+  const grassCount = 320;
+  const grassGeo = new THREE.ConeGeometry(0.08, 0.34, 4);
+  grassGeo.translate(0, 0.17, 0);
+  const grassBladeMat = new THREE.MeshStandardMaterial({ color: 0x5d8d63, roughness: 0.92 });
+  const grassInstanced = new THREE.InstancedMesh(grassGeo, grassBladeMat, grassCount);
+  grassInstanced.receiveShadow = true;
+  const flowerCount = 84;
+  const flowerGeo = new THREE.OctahedronGeometry(0.075, 0);
+  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+  const flowerInstanced = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+  const pebbleCount = 72;
+  const pebbleGeo = new THREE.DodecahedronGeometry(0.11, 0);
+  const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x9aa9a4, roughness: 0.88 });
+  const pebbleInstanced = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
+
+  const dummy = new THREE.Object3D();
+  const grassBaseData: Array<{ x: number; z: number; scaleY: number; rotY: number; phase: number }> = [];
+  let gPlaced = 0;
+  for (let tries = 0; tries < 2400 && gPlaced < grassCount; tries += 1) {
+    const x = (rand() - 0.5) * 37.5;
+    const z = (rand() - 0.5) * 37.5;
+    if (!isClearMeadow(x, z)) continue;
+    const scaleY = 0.65 + rand() * 0.9;
+    const rotY = rand() * Math.PI * 2;
+    dummy.position.set(x, 0, z);
+    dummy.rotation.set(0, rotY, 0);
+    dummy.scale.set(0.8 + rand() * 0.6, scaleY, 0.8 + rand() * 0.6);
+    dummy.updateMatrix();
+    grassInstanced.setMatrixAt(gPlaced, dummy.matrix);
+    grassBaseData.push({ x, z, scaleY, rotY, phase: rand() * Math.PI * 2 });
+    gPlaced += 1;
+  }
+  grassInstanced.count = gPlaced;
+  grassInstanced.instanceMatrix.needsUpdate = true;
+  group.add(grassInstanced);
+
+  const flowerPalette = [new THREE.Color(0xf4a582), new THREE.Color(0x9ee6c7), new THREE.Color(0xfbe285), new THREE.Color(0xe7b6ff)];
+  let fPlaced = 0;
+  for (let tries = 0; tries < 800 && fPlaced < flowerCount; tries += 1) {
+    const x = (rand() - 0.5) * 37;
+    const z = (rand() - 0.5) * 37;
+    if (!isClearMeadow(x, z)) continue;
+    dummy.position.set(x, 0.14 + rand() * 0.08, z);
+    dummy.rotation.set(rand(), rand() * Math.PI, rand());
+    dummy.scale.setScalar(0.75 + rand() * 0.6);
+    dummy.updateMatrix();
+    flowerInstanced.setMatrixAt(fPlaced, dummy.matrix);
+    flowerInstanced.setColorAt(fPlaced, flowerPalette[fPlaced % flowerPalette.length]);
+    fPlaced += 1;
+  }
+  flowerInstanced.count = fPlaced;
+  flowerInstanced.instanceMatrix.needsUpdate = true;
+  if (flowerInstanced.instanceColor) flowerInstanced.instanceColor.needsUpdate = true;
+  group.add(flowerInstanced);
+
+  for (let i = 0; i < pebbleCount; i += 1) {
+    const angle = (i / pebbleCount) * Math.PI * 2;
+    const x = 12.1 + Math.cos(angle) * (4.65 + (rand() - 0.5) * 0.45);
+    const z = 12.1 + Math.sin(angle) * (3.45 + (rand() - 0.5) * 0.45);
+    dummy.position.set(x, 0.04, z);
+    dummy.rotation.set(rand(), rand() * Math.PI, rand());
+    dummy.scale.set(0.9 + rand() * 0.9, 0.45 + rand() * 0.3, 0.9 + rand() * 0.9);
+    dummy.updateMatrix();
+    pebbleInstanced.setMatrixAt(i, dummy.matrix);
+  }
+  pebbleInstanced.instanceMatrix.needsUpdate = true;
+  group.add(pebbleInstanced);
+
+  // Night Fireflies (visible only when isNight is true)
+  const fireflyCount = 72;
+  const fireflyBase = new Float32Array(fireflyCount * 3);
+  const fireflyPositions = new Float32Array(fireflyCount * 3);
+  for (let i = 0; i < fireflyCount; i += 1) {
+    fireflyBase[i * 3] = (rand() - 0.5) * 34;
+    fireflyBase[i * 3 + 1] = 0.6 + rand() * 2.4;
+    fireflyBase[i * 3 + 2] = (rand() - 0.5) * 34;
+    fireflyPositions[i * 3] = fireflyBase[i * 3];
+    fireflyPositions[i * 3 + 1] = fireflyBase[i * 3 + 1];
+    fireflyPositions[i * 3 + 2] = fireflyBase[i * 3 + 2];
+  }
+  const fireflyGeo = new THREE.BufferGeometry();
+  fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
+  const fireflyMat = new THREE.PointsMaterial({
+    color: 0xd9ff8c,
+    size: 0.18,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const fireflies = new THREE.Points(fireflyGeo, fireflyMat);
+  fireflies.visible = false;
+  group.add(fireflies);
+
+  // Perimeter fence
   for (const side of [-1, 1]) {
     for (let i = -5; i <= 5; i += 1) {
       pole(side * 20.4, i * 3.8, 0.7, 0.045, metal);
@@ -369,5 +720,89 @@ export function createNatureScene(): NatureSceneResult {
     box(10.7, 0.5, side * 20.4, 17.8, 0.06, 0.045, metal);
   }
   group.updateMatrixWorld(true);
-  return { group, colliders, stations };
+
+  const getSurfaceType = (pos: THREE.Vector3): SurfaceType => {
+    const x = pos.x;
+    const z = pos.z;
+    if (Math.hypot((x - 12.1) / 4.5, (z - 12.1) / 3.3) <= 1) return 'water';
+    if (pos.y > 0.12 && x > -15.2 && x < -5.8 && Math.abs(z - 11.3) < 1.0) return 'wood';
+    if (pos.y > 2.0 && x > 13.0 && x < 17.2 && z < -11.5 && z > -16.2) return 'wood';
+    const trackOuter = Math.hypot((x + 11) / 5.25, z / 8.35);
+    const trackInner = Math.hypot((x + 11) / 3.15, z / 6.25);
+    if (trackOuter <= 1 && trackInner >= 1) return 'track';
+    if (Math.hypot(x, z) <= 4.45) return 'stone';
+    if (x > -4.6 && x < 4.6 && z < -6.3 && z > -17.5) return 'stone';
+    if (x > 8.2 && x < 11.8 && z < -5.8 && z > -12.8) return 'stone';
+    if (x > -17.5 && x < -8.5 && z > -16.6 && z < -10.4) return 'stone';
+    if (Math.abs(x) < 2.75 || Math.abs(z) < 2.3 || (x > 6.0 && x < 16.8 && z > -0.8 && z < 5.8)) return 'sand';
+    return 'grass';
+  };
+
+  const getSuggestedGait = (pos: THREE.Vector3, previousY = pos.y): LocomotionStyle | null => {
+    const x = pos.x;
+    const z = pos.z;
+    // Shallow pond -> wade near shore, swim in deeper center
+    const pondR = Math.hypot((x - 12.1) / 4.3, (z - 12.1) / 3.1);
+    if (pondR < 0.62) return 'swim';
+    if (pondR < 1.0) return 'wade';
+    // Low crawl tunnel
+    if (x > -0.9 && x < 1.3 && z > 8.4 && z < 14.0) return 'crawl';
+    // Crouch arches
+    if (x > 3.2 && x < 5.4 && z > 8.3 && z < 13.4) return 'crouch';
+    // Balance beam
+    if (pos.y > 0.45 && x > -13.5 && x < -7.3 && Math.abs(z - 11.3) < 0.75) return 'balance';
+    // Stairs
+    if (x > 8.2 && x < 11.8 && z < -5.8 && z > -10.3 && pos.y > 0.05 && pos.y < 1.55) {
+      return pos.y >= previousY - 0.002 ? 'stairs-up' : 'stairs-down';
+    }
+    return null;
+  };
+
+  let grassAnimAccum = 0;
+  const updateEnvironment = (time: number, delta: number, windStrength: number, windAngleRad: number, isNight: boolean): void => {
+    if (waterUniforms) {
+      waterUniforms.uTime.value = time;
+      waterUniforms.uNight.value = THREE.MathUtils.lerp(waterUniforms.uNight.value, isNight ? 1 : 0, Math.min(1, delta * 3));
+    }
+    const targetEmissive = isNight ? 2.4 : 0.15;
+    lampBulbMat.emissiveIntensity = THREE.MathUtils.lerp(lampBulbMat.emissiveIntensity, targetEmissive, Math.min(1, delta * 3));
+    const targetLight = isNight ? 14 : 0;
+    for (const nl of nightLights) nl.intensity = THREE.MathUtils.lerp(nl.intensity, targetLight, Math.min(1, delta * 3));
+
+    fireflies.visible = isNight;
+    if (isNight) {
+      const attr = fireflyGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < fireflyCount; i += 1) {
+        attr.setXYZ(
+          i,
+          fireflyBase[i * 3] + Math.sin(time * 0.7 + i) * 0.9,
+          fireflyBase[i * 3 + 1] + Math.sin(time * 1.3 + i * 1.7) * 0.35,
+          fireflyBase[i * 3 + 2] + Math.cos(time * 0.8 + i * 1.3) * 0.9,
+        );
+      }
+      attr.needsUpdate = true;
+      fireflyMat.opacity = 0.55 + Math.sin(time * 2.6) * 0.3;
+    }
+
+    // Throttle instanced grass matrix refresh to ~30 Hz for top performance
+    grassAnimAccum += delta;
+    if (grassAnimAccum >= 0.033 && gPlaced > 0) {
+      grassAnimAccum = 0;
+      const swayAmt = 0.06 + Math.min(2.5, windStrength) * 0.16;
+      const cosW = Math.cos(windAngleRad);
+      const sinW = Math.sin(windAngleRad);
+      for (let i = 0; i < gPlaced; i += 1) {
+        const g = grassBaseData[i];
+        const bend = Math.sin(time * (1.8 + windStrength * 1.4) + g.phase) * swayAmt;
+        dummy.position.set(g.x, 0, g.z);
+        dummy.rotation.set(sinW * bend, g.rotY, -cosW * bend);
+        dummy.scale.set(1, g.scaleY, 1);
+        dummy.updateMatrix();
+        grassInstanced.setMatrixAt(i, dummy.matrix);
+      }
+      grassInstanced.instanceMatrix.needsUpdate = true;
+    }
+  };
+
+  return { group, colliders, stations, benches, trampolines, getSurfaceType, getSuggestedGait, updateEnvironment };
 }

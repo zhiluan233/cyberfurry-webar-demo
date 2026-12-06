@@ -22,7 +22,35 @@ type PreviewRigFactory = () => { scene: THREE.Group; getBone: GetBone };
 
 type Toast = (message: string, error?: boolean) => void;
 
+export type ReactionKind = 'headpat' | 'poke' | 'happy' | 'surprised' | 'angry' | 'relaxed';
+
+export interface VisualLifeOptions {
+  lookTarget?: THREE.Vector3 | null;
+  windForce?: THREE.Vector3 | null;
+  autoBlink?: boolean;
+  headOverride?: { yaw: number; pitch: number; roll: number } | null;
+  webcamExpressions?: Record<string, number> | null;
+}
+
+let nextCharacterSeq = 1;
+const springBaseMap = new WeakMap<object, { dir: THREE.Vector3; power: number }>();
+const scratchWindTotal = new THREE.Vector3();
+const scratchHeadPos = new THREE.Vector3();
+const scratchLookLocal = new THREE.Vector3();
+const scratchFootPos = new THREE.Vector3();
+
+const REACTION_CANDIDATES: Record<ReactionKind, readonly string[]> = {
+  headpat: ['happy', 'joy', 'fun', 'relaxed'],
+  poke: ['surprised', 'surprise', 'oh', 'aa'],
+  happy: ['happy', 'joy', 'fun'],
+  surprised: ['surprised', 'surprise'],
+  angry: ['angry', 'anger'],
+  relaxed: ['relaxed', 'calm', 'neutral'],
+};
+
 export class CharacterController {
+  readonly id = `char-${nextCharacterSeq++}`;
+  displayName = '角色';
   readonly root = new THREE.Group();
   readonly position = this.root.position;
   readonly joystick = new THREE.Vector2();
@@ -35,10 +63,31 @@ export class CharacterController {
   manipulating = false;
   shadeCompatibility = true;
   repairedMaterialCount = 0;
+  heightScale = 1;
+  frozen = false;
+  sitting = false;
+  sourceFile: File | null = null;
+  externalGoal: THREE.Vector3 | null = null;
+  externalStopDistance: number | null = null;
+  externalActivity: string | null = null;
+  poseApplier: ((getBone: GetBone, basis: THREE.Quaternion, moving: boolean) => void) | null = null;
+  poseRestorer: (() => void) | null = null;
+  onFootstep: ((side: 'left' | 'right', position: THREE.Vector3, style: LocomotionStyle, speed: number) => void) | null = null;
+  onLand: ((position: THREE.Vector3, impactSpeed: number) => void) | null = null;
   private procedural: ProceduralLocomotion | null = null;
   private armSpread: ArmSpread | null = null;
   private armSpreadDegrees = 0;
   private demoScene: THREE.Group | null = null;
+  private demoGetBone: GetBone | null = null;
+  private baseModelScale = 1;
+  private baseModelOffsetY = 0;
+  private seatTargetYaw = 0;
+  private previousPhase = 0;
+  private wasGroundedBeforeUpdate = true;
+  private blinkTimer = 2.4 + Math.random() * 2.5;
+  private blinkProgress = -1;
+  private reaction: { kind: ReactionKind; remaining: number; duration: number } | null = null;
+  private headNodAngle = 0;
   private route: { points: THREE.Vector3[]; index: number; traversal: 'ground' | 'ladder' | 'swim' } | null = null;
   private completedRoute = false;
   private movementIntent = false;
@@ -66,15 +115,17 @@ export class CharacterController {
     readonly config: DemoConfig,
     private readonly toast: Toast,
   ) {
-    this.root.name = 'VRM character root';
+    this.root.name = `VRM character root (${this.id})`;
+    this.root.userData.characterId = this.id;
     this.scene.add(this.root);
     this.rebuildCapsuleDebug();
     this.root.visible = false;
   }
 
-  get capsuleRadius(): number { return this.config.character.capsule.radiusMeters; }
-  get capsuleHeight(): number { return this.config.character.capsule.heightMeters; }
+  get capsuleRadius(): number { return this.config.character.capsule.radiusMeters * this.heightScale; }
+  get capsuleHeight(): number { return this.config.character.capsule.heightMeters * this.heightScale; }
   get hasVRM(): boolean { return this.vrm !== null; }
+  get vrmInstance(): VRM | null { return this.vrm; }
   get expressions(): ExpressionPreview | null { return this.loaded ? this.expressionPreview : null; }
   get navigationMode(): NavigationMode { return this.navigator.mode; }
   get routeActive(): boolean { return this.route !== null; }
@@ -84,6 +135,80 @@ export class CharacterController {
   }
   get previewing(): boolean { return this.previewAction !== null; }
   get previewPaused(): boolean { return this.previewAction?.paused ?? false; }
+  get poseBasis(): THREE.Quaternion { return this.procedural?.basis ?? new THREE.Quaternion(); }
+
+  getBone(name: VRMHumanBoneName): THREE.Object3D | null {
+    if (this.vrm) return this.vrm.humanoid.getNormalizedBoneNode(name);
+    return this.demoGetBone ? this.demoGetBone(name) : null;
+  }
+
+  getRawBone(name: VRMHumanBoneName): THREE.Object3D | null {
+    if (this.vrm) return this.vrm.humanoid.getRawBoneNode(name) ?? this.vrm.humanoid.getNormalizedBoneNode(name);
+    return this.demoGetBone ? this.demoGetBone(name) : null;
+  }
+
+  getVisualRoot(): THREE.Object3D | null {
+    return this.vrm?.scene ?? this.demoScene;
+  }
+
+  getHeadWorldPosition(target: THREE.Vector3): THREE.Vector3 {
+    const head = this.getRawBone('head');
+    if (head) return head.getWorldPosition(target);
+    return target.set(this.position.x, this.position.y + this.effectiveHeight * 0.92, this.position.z);
+  }
+
+  setHeightScale(scale: number): void {
+    const clamped = THREE.MathUtils.clamp(scale, 0.4, 2.2);
+    this.heightScale = clamped;
+    const visual = this.getVisualRoot();
+    if (visual) {
+      visual.scale.setScalar(this.baseModelScale * clamped);
+      visual.position.y = this.baseModelOffsetY * clamped;
+      visual.updateMatrixWorld(true);
+    }
+    this.rebuildCapsuleDebug();
+    this.navigator.reset();
+  }
+
+  sitAt(seatPosition: THREE.Vector3, seatYaw: number): void {
+    if (!this.loaded) return;
+    this.cancelRoute();
+    this.externalGoal = null;
+    this.sitting = true;
+    this.position.copy(seatPosition);
+    this.root.rotation.y = seatYaw;
+    this.seatTargetYaw = seatYaw;
+    this.velocityY = 0;
+    this.grounded = true;
+    this.activity = '长椅小憩';
+    this.root.visible = true;
+  }
+
+  standUp(): void {
+    if (!this.sitting) return;
+    this.sitting = false;
+    // Step slightly forward off the bench seat
+    this.position.x += Math.sin(this.seatTargetYaw) * 0.45;
+    this.position.z += Math.cos(this.seatTargetYaw) * 0.45;
+    this.grounded = false;
+    this.activity = '待命';
+  }
+
+  launch(velocityY: number): void {
+    if (!this.loaded) return;
+    if (this.sitting) this.sitting = false;
+    this.velocityY = Math.max(this.velocityY, velocityY);
+    this.grounded = false;
+    this.setMotionState('jump', true);
+  }
+
+  triggerReaction(kind: ReactionKind, duration = 1.6): void {
+    this.reaction = { kind, remaining: duration, duration };
+    if (kind === 'poke' && this.grounded && !this.sitting && !this.manipulating) {
+      this.velocityY = Math.max(this.velocityY, 1.55);
+      this.grounded = false;
+    }
+  }
 
   getFirstPersonHead(target: THREE.Vector3): THREE.Vector3 | null {
     return this.vrm?.humanoid.getRawBoneNode('head')?.getWorldPosition(target) ?? null;
@@ -114,6 +239,9 @@ export class CharacterController {
       }
 
       if (this.demoScene) { this.root.remove(this.demoScene); VRMUtils.deepDispose(this.demoScene); this.demoScene = null; }
+      this.demoGetBone = null;
+      this.sourceFile = file;
+      this.displayName = file.name.replace(/\.(vrm|glb)$/i, '');
       this.vrm = nextVrm;
       this.expressionPreview = nextVrm.expressionManager ? new ExpressionPreview(nextVrm.expressionManager) : null;
       this.repairedMaterialCount = setLegacyShadeCompatibility(nextVrm.scene, this.shadeCompatibility, nextVrm.meta?.metaVersion === '0');
@@ -122,6 +250,7 @@ export class CharacterController {
       VRMUtils.rotateVRM0(nextVrm);
       nextVrm.scene.traverse(object => {
         object.frustumCulled = false;
+        object.userData.characterId = this.id;
         if (object instanceof THREE.Mesh) {
           object.castShadow = true;
           object.receiveShadow = true;
@@ -130,7 +259,11 @@ export class CharacterController {
 
       this.normalizeVisualSize(nextVrm.scene);
       const contacts = sampleRigContacts(nextVrm);
-      if (contacts.soleY !== null) nextVrm.scene.position.y -= contacts.soleY;
+      if (contacts.soleY !== null) {
+        nextVrm.scene.position.y -= contacts.soleY;
+        this.baseModelOffsetY = nextVrm.scene.position.y;
+      }
+      if (this.heightScale !== 1) this.setHeightScale(this.heightScale);
       nextVrm.firstPerson?.setup({ firstPersonOnlyLayer: FIRST_PERSON_LAYER, thirdPersonOnlyLayer: THIRD_PERSON_LAYER });
       if (nextVrm.lookAt) {
         const lookAtProxy = new VRMLookAtQuaternionProxy(nextVrm.lookAt);
@@ -202,6 +335,7 @@ export class CharacterController {
   }
 
   place(point: THREE.Vector3): void {
+    this.sitting = false;
     this.position.copy(point);
     this.position.y += this.config.character.spawnLiftMeters;
     this.velocityY = 0;
@@ -216,9 +350,14 @@ export class CharacterController {
     if (this.vrm) { this.root.remove(this.vrm.scene); VRMUtils.deepDispose(this.vrm.scene); }
     if (this.demoScene) { this.root.remove(this.demoScene); VRMUtils.deepDispose(this.demoScene); }
     this.vrm = null; this.expressionPreview = null; this.mixer = null; this.actions = {}; this.currentAction = null;
+    this.sourceFile = null;
+    this.displayName = '关节测试角色';
     const demo = factory();
+    demo.scene.traverse(object => { object.userData.characterId = this.id; });
     this.normalizeVisualSize(demo.scene);
     this.demoScene = demo.scene;
+    this.demoGetBone = demo.getBone;
+    if (this.heightScale !== 1) this.setHeightScale(this.heightScale);
     this.root.add(demo.scene);
     this.initializePose(demo.getBone);
     this.loaded = true;
@@ -252,6 +391,7 @@ export class CharacterController {
   }
 
   setMode(mode: MovementMode, cursor: THREE.Vector3 | null): void {
+    this.sitting = false;
     this.cancelRoute();
     this.mode = mode;
     this.behavior.setMode(mode, this.position, cursor);
@@ -263,6 +403,7 @@ export class CharacterController {
 
   startRoute(points: THREE.Vector3[], traversal: 'ground' | 'ladder' | 'swim' = 'ground'): void {
     if (points.length < 2) return;
+    this.sitting = false;
     this.setMode('manual', null);
     this.position.copy(points[0]);
     this.velocityY = 0;
@@ -311,6 +452,29 @@ export class CharacterController {
     if (!this.loaded) return;
     this.worldMeshes = world.meshes;
     const delta = Math.min(Math.max(deltaSeconds, 0), 0.05);
+    if (this.frozen) {
+      this.vrm?.update(delta);
+      return;
+    }
+    const manualInputCheck = this.joystick.length() > 0.08;
+    if (this.sitting && manualInputCheck) this.standUp();
+    if (this.sitting && !this.manipulating) {
+      this.poseRestorer?.();
+      this.armSpread?.restore();
+      this.procedural?.restoreFootIK();
+      this.setMotionState('idle');
+      if (!this.previewAction && !this.currentAction) {
+        this.procedural?.update(delta, 'walk', false, true, 0, false);
+      }
+      this.applySeatedPosture();
+      this.poseApplier?.(name => this.getBone(name), this.poseBasis, false);
+      this.armSpread?.apply();
+      this.vrm?.update(delta);
+      this.syncCapsuleDebug();
+      return;
+    }
+    this.wasGroundedBeforeUpdate = this.grounded;
+    const preFallVelocityY = this.velocityY;
     const speed = Math.max(0, this.config.character.moveSpeedMetersPerSecond)
       * (LOCOMOTION_STYLES.find(style => style.id === this.locomotionStyle)?.speedMultiplier ?? 1);
     // Dragging freezes task progression as well as physics, while the last desired gait keeps playing.
@@ -334,6 +498,10 @@ export class CharacterController {
           else { target = this.route.points[this.route.index]; this.navigator.reset(); }
         }
         if (this.route) this.activity = '场景路线 ' + this.route.index + '/' + (this.route.points.length - 1);
+      } else if (!manualInput && this.externalGoal) {
+        target = this.externalGoal;
+        stopDistance = this.externalStopDistance ?? 0.45;
+        if (this.externalActivity) this.activity = this.externalActivity;
       } else if (!manualInput) {
         const cameraPosition = observer ?? camera.getWorldPosition(new THREE.Vector3());
         const result = this.behavior.update(speed > 0 && !this.manipulating ? delta : 0, intentPosition, cameraPosition, cursorPosition);
@@ -377,6 +545,7 @@ export class CharacterController {
     }
     if (this.manipulating && this.mode === 'manual' && !this.route) this.movementIntent = this.joystick.length() > 0.08;
     const moving = speed > 0 && this.movementIntent;
+    this.poseRestorer?.();
     this.armSpread?.restore();
     this.procedural?.restoreFootIK();
     this.setMotionState(!this.grounded && !this.manipulating ? 'jump' : moving ? 'walk' : 'idle');
@@ -389,13 +558,180 @@ export class CharacterController {
     } else if (supported) {
       this.procedural?.applyFootIK();
     }
+    this.poseApplier?.(name => this.getBone(name), this.poseBasis, moving);
     this.armSpread?.apply();
+    if (this.headNodAngle !== 0) {
+      const head = this.getBone('head');
+      if (head) head.rotation.x += this.headNodAngle;
+    }
     this.vrm?.update(delta);
+    this.emitMotionEvents(moving, supported, speed, preFallVelocityY);
+    this.syncCapsuleDebug();
+  }
+
+  private applySeatedPosture(): void {
+    const hips = this.getBone('hips');
+    const lThigh = this.getBone('leftUpperLeg');
+    const rThigh = this.getBone('rightUpperLeg');
+    const lKnee = this.getBone('leftLowerLeg');
+    const rKnee = this.getBone('rightLowerLeg');
+    const lArm = this.getBone('leftUpperArm');
+    const rArm = this.getBone('rightUpperArm');
+    const basis = this.poseBasis;
+    const inv = basis.clone().invert();
+    const rot = (node: THREE.Object3D | null, x: number, y = 0, z = 0) => {
+      if (!node) return;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
+      q.premultiply(basis).multiply(inv);
+      node.quaternion.multiply(q);
+    };
+    if (hips) hips.position.y -= 0.38;
+    rot(lThigh, -1.42, 0.08, 0.05);
+    rot(rThigh, -1.42, -0.08, -0.05);
+    rot(lKnee, 1.48);
+    rot(rKnee, 1.48);
+    rot(lArm, -0.32, 0, -0.18);
+    rot(rArm, -0.32, 0, 0.18);
+  }
+
+  private emitMotionEvents(moving: boolean, supported: boolean, speed: number, preFallVelocityY: number): void {
+    if (!this.wasGroundedBeforeUpdate && this.grounded && !this.manipulating && preFallVelocityY < -1.2) {
+      this.onLand?.(this.position.clone(), Math.abs(preFallVelocityY));
+    }
+    if (this.onFootstep && moving && supported && this.procedural) {
+      const nextPhase = this.procedural.gaitPhase;
+      const prev = this.previousPhase;
+      if (prev > Math.PI * 1.5 && nextPhase < Math.PI * 0.5) {
+        this.onFootstep('left', scratchFootPos.copy(this.position), this.locomotionStyle, speed);
+      } else if (prev < Math.PI && nextPhase >= Math.PI) {
+        this.onFootstep('right', scratchFootPos.copy(this.position), this.locomotionStyle, speed);
+      }
+      this.previousPhase = nextPhase;
+    } else if (this.procedural) {
+      this.previousPhase = this.procedural.gaitPhase;
+    }
+  }
+
+  private syncCapsuleDebug(): void {
     if (this.capsuleDebug) {
       this.capsuleDebug.position.set(this.position.x, this.position.y + this.effectiveHeight / 2, this.position.z);
       this.capsuleDebug.scale.y = this.effectiveHeight / this.capsuleHeight;
       this.capsuleDebug.rotation.y = this.root.rotation.y;
     }
+  }
+
+  updateVisualLife(delta: number, options: VisualLifeOptions = {}): void {
+    if (!this.loaded) return;
+    const dt = Math.min(Math.max(delta, 0), 0.05);
+    const expr = this.expressionPreview;
+    if (expr) {
+      expr.clearExternalWeights();
+      // 1. Auto blink
+      if (options.autoBlink !== false) {
+        const blinkKey = expr.findExpression(['blink', 'blinkLeft']);
+        if (blinkKey) {
+          if (this.blinkProgress >= 0) {
+            this.blinkProgress += dt / 0.14;
+            if (this.blinkProgress >= 1) {
+              this.blinkProgress = -1;
+              this.blinkTimer = 2.6 + Math.random() * 3.4;
+            } else {
+              expr.setExternalWeight(blinkKey, Math.sin(this.blinkProgress * Math.PI));
+            }
+          } else {
+            this.blinkTimer -= dt;
+            if (this.blinkTimer <= 0) this.blinkProgress = 0;
+          }
+        }
+      }
+      // 2. Reaction (headpat, poke, dialogue mood)
+      if (this.reaction) {
+        this.reaction.remaining -= dt;
+        const t = Math.max(0, this.reaction.remaining / Math.max(0.01, this.reaction.duration));
+        const envelope = Math.min(1, t * 4, (1 - t) * 8 + 0.25);
+        const key = expr.findExpression(REACTION_CANDIDATES[this.reaction.kind]);
+        if (key) expr.setExternalWeight(key, 0.85 * envelope);
+        this.headNodAngle = this.reaction.kind === 'headpat' ? Math.sin((1 - t) * Math.PI * 3) * 0.14 * envelope : 0;
+        if (this.reaction.remaining <= 0) {
+          this.reaction = null;
+          this.headNodAngle = 0;
+        }
+      } else {
+        this.headNodAngle = 0;
+      }
+      // 3. Webcam blendshapes if provided
+      if (options.webcamExpressions) {
+        for (const [k, v] of Object.entries(options.webcamExpressions)) {
+          const matched = expr.findExpression([k]);
+          if (matched && v > 0.02) expr.setExternalWeight(matched, v);
+        }
+      }
+    }
+    // 4. VRM LookAt tracking
+    if (this.vrm?.lookAt && options.lookTarget) {
+      this.getHeadWorldPosition(scratchHeadPos);
+      scratchLookLocal.copy(options.lookTarget).sub(scratchHeadPos);
+      if (scratchLookLocal.lengthSq() > 0.04 && scratchLookLocal.lengthSq() < 144) {
+        this.vrm.lookAt.lookAt(options.lookTarget);
+      }
+    }
+    // 5. Webcam head rotation override
+    if (options.headOverride) {
+      const head = this.getBone('head');
+      if (head) {
+        head.rotation.y += THREE.MathUtils.clamp(options.headOverride.yaw, -0.65, 0.65);
+        head.rotation.x += THREE.MathUtils.clamp(options.headOverride.pitch, -0.45, 0.45);
+        head.rotation.z += THREE.MathUtils.clamp(options.headOverride.roll, -0.35, 0.35);
+      }
+    }
+    // 6. VRM SpringBone wind force
+    const springManager = this.vrm?.springBoneManager;
+    if (springManager && options.windForce !== undefined) {
+      const wf = options.windForce;
+      const hasWind = wf !== null && wf.lengthSq() > 1e-5;
+      for (const joint of springManager.joints) {
+        let base = springBaseMap.get(joint);
+        if (!base) {
+          base = { dir: joint.settings.gravityDir.clone(), power: joint.settings.gravityPower };
+          springBaseMap.set(joint, base);
+        }
+        if (hasWind && wf) {
+          scratchWindTotal.copy(base.dir).multiplyScalar(base.power).add(wf);
+          const mag = scratchWindTotal.length();
+          if (mag > 1e-5) {
+            joint.settings.gravityPower = mag;
+            joint.settings.gravityDir.copy(scratchWindTotal).divideScalar(mag);
+          }
+        } else {
+          joint.settings.gravityDir.copy(base.dir);
+          joint.settings.gravityPower = base.power;
+        }
+      }
+    }
+  }
+
+  dispose(): void {
+    this.stopAnimationPreview();
+    this.mixer?.stopAllAction();
+    if (this.vrm) {
+      this.mixer?.uncacheRoot(this.vrm.scene);
+      this.root.remove(this.vrm.scene);
+      VRMUtils.deepDispose(this.vrm.scene);
+      this.vrm = null;
+    }
+    if (this.demoScene) {
+      this.root.remove(this.demoScene);
+      VRMUtils.deepDispose(this.demoScene);
+      this.demoScene = null;
+    }
+    if (this.capsuleDebug) {
+      this.scene.remove(this.capsuleDebug);
+      this.capsuleDebug.geometry.dispose();
+      (this.capsuleDebug.material as THREE.Material).dispose();
+      this.capsuleDebug = null;
+    }
+    this.scene.remove(this.root);
+    this.loaded = false;
   }
 
   private applyHorizontalMovement(direction: THREE.Vector3, distance: number, delta: number, world: CollisionWorld): void {
@@ -498,10 +834,12 @@ export class CharacterController {
     const box = new THREE.Box3().setFromObject(scene);
     const height = Math.max(0.01, box.max.y - box.min.y);
     const scale = this.config.character.visualHeightMeters / height;
+    this.baseModelScale = scale;
     scene.scale.setScalar(scale);
     scene.updateMatrixWorld(true);
     const scaledBox = new THREE.Box3().setFromObject(scene);
     scene.position.y -= scaledBox.min.y;
+    this.baseModelOffsetY = scene.position.y;
   }
 
   private async loadAnimations(vrm: VRM): Promise<void> {

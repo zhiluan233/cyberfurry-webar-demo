@@ -157,6 +157,8 @@ export class ProceduralLocomotion {
   }
 
   get basis(): THREE.Quaternion { return this.poseBasis.clone(); }
+  get gaitPhase(): number { return this.phase; }
+  get isActive(): boolean { return this.activity > 0.15; }
 
   constructor(getBone: (name: VRMHumanBoneName) => THREE.Object3D | null) {
     for (const name of BONE_NAMES) {
