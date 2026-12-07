@@ -143,10 +143,12 @@ export class SandboxBuilder {
 }
 
 interface BallState {
+  id: string;
   mesh: THREE.Mesh;
   velocity: THREE.Vector3;
   radius: number;
   kickCooldown: number;
+  paused: boolean;
 }
 
 const scratchBallDiff = new THREE.Vector3();
@@ -201,9 +203,22 @@ export class BallToyManager {
     mesh.position.copy(pos);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    const id = `ball-${this.balls.length + 1}`;
     mesh.userData.isParkBall = true;
+    mesh.userData.ballId = id;
     this.root.add(mesh);
-    this.balls.push({ mesh, velocity: new THREE.Vector3(), radius, kickCooldown: 0 });
+    this.balls.push({ id, mesh, velocity: new THREE.Vector3(), radius, kickCooldown: 0, paused: false });
+  }
+
+  findById(id: string): BallState | null {
+    return this.balls.find(b => b.id === id) ?? null;
+  }
+
+  setBallPaused(id: string, paused: boolean): void {
+    const b = this.findById(id);
+    if (!b) return;
+    b.paused = paused;
+    if (paused) b.velocity.set(0, 0, 0);
   }
 
   getNearestBall(from: THREE.Vector3): THREE.Vector3 | null {
@@ -228,6 +243,7 @@ export class BallToyManager {
     if (!this.root.visible) return;
     const dt = Math.min(delta, 0.05);
     for (const ball of this.balls) {
+      if (ball.paused) continue;
       ball.kickCooldown = Math.max(0, ball.kickCooldown - dt);
       ball.velocity.y -= 12.5 * dt;
       ball.mesh.position.addScaledVector(ball.velocity, dt);

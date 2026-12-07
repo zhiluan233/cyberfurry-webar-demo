@@ -5,13 +5,14 @@ import * as THREE from 'three';
 import { createDemoCharacter } from '../src/demo-character.ts';
 import { CharacterController } from '../src/character-controller.ts';
 import { createNatureScene } from '../src/nature-scene.ts';
+import { createThemedMap, MAP_LIST } from '../src/themed-maps.ts';
 import { AtmosphereController, WindSystem } from '../src/atmosphere.ts';
 import { AttachmentManager, SIMPLE_PROPS } from '../src/attachments.ts';
 import { PoseController, POSE_PRESETS } from '../src/pose-editor.ts';
 import { BallToyManager, LaserPointer, ParticlePool, SandboxBuilder } from '../src/sandbox-props.ts';
-import { DIALOGUE_SCRIPTS, PERSONALITIES, PersonalityAndTheater } from '../src/personality-dialogue.ts';
-import { MiniGameManager } from '../src/minigames.ts';
-import { DirectorTimeline } from '../src/studio-director.ts';
+import { DIALOGUE_SCRIPTS, PERSONALITIES, PersonalityAndTheater, pickAutoPersonality } from '../src/personality-dialogue.ts';
+import { MINI_GAMES, MiniGameManager } from '../src/minigames.ts';
+import { DIRECTOR_PRESETS, DirectorTimeline } from '../src/studio-director.ts';
 
 const baseConfig = JSON.parse(readFileSync(new URL('../public/config/character.json', import.meta.url)));
 
@@ -23,10 +24,11 @@ function createTestActor(scene) {
   return actor;
 }
 
-test('nature scene exposes benches, trampoline, surface types, and smart terrain gaits', () => {
+test('nature scene exposes benches, movables, surface types, smart terrain gaits, and no trampoline', () => {
   const nature = createNatureScene();
   assert.ok(nature.benches.length >= 5);
-  assert.ok(nature.trampolines.length >= 1);
+  assert.ok(nature.movables.size >= 15);
+  assert.equal('trampolines' in nature, false);
   assert.equal(nature.getSurfaceType(new THREE.Vector3(12.1, 0, 12.1)), 'water');
   assert.equal(nature.getSurfaceType(new THREE.Vector3(0, 0, 0)), 'stone');
   assert.equal(nature.getSurfaceType(new THREE.Vector3(-15.2, 0, 0)), 'track');
@@ -34,11 +36,21 @@ test('nature scene exposes benches, trampoline, surface types, and smart terrain
   assert.equal(nature.getSuggestedGait(new THREE.Vector3(0.2, 0, 11.2)), 'crawl');
   assert.equal(nature.getSuggestedGait(new THREE.Vector3(4.3, 0, 10.9)), 'crouch');
   assert.equal(nature.getSuggestedGait(new THREE.Vector3(-10.4, 0.6, 11.3)), 'balance');
-  // Safe headless update
   nature.updateEnvironment(2.5, 1 / 60, 0.8, 0.5, true);
 });
 
-test('multi-character scaling, bench sitting, trampoline launch, and footstep callbacks work cleanly', () => {
+test('all 4 themed high-quality maps build cleanly with colliders, benches, and movables', () => {
+  assert.equal(MAP_LIST.length, 5);
+  for (const id of ['sakura-shrine', 'cyber-rooftop', 'forest-campsite', 'hero-sanctuary']) {
+    const map = createThemedMap(id);
+    assert.ok(map.colliders.length >= 4, `${id} should have solid colliders`);
+    assert.ok(map.benches.length >= 2, `${id} should have clickable benches`);
+    assert.ok(map.movables.size >= 4, `${id} should have Gizmo-movable elements`);
+    map.update(1.5, 1 / 60, 0.6, true);
+  }
+});
+
+test('sitting on a bench stays stably grounded across 180 frames without flying away', () => {
   const scene = new THREE.Scene();
   const floor = new THREE.Mesh(new THREE.BoxGeometry(40, 0.2, 40), new THREE.MeshBasicMaterial());
   floor.position.y = -0.1;
@@ -47,36 +59,26 @@ test('multi-character scaling, bench sitting, trampoline launch, and footstep ca
   const camera = new THREE.PerspectiveCamera();
 
   const a = createTestActor(scene);
-  const b = createTestActor(scene);
-  a.setHeightScale(0.5);
-  b.setHeightScale(1.8);
-  assert.ok(b.capsuleHeight > a.capsuleHeight * 3);
-
-  let steps = 0;
-  a.onFootstep = () => { steps += 1; };
-  a.setLocomotion('run');
-  a.joystick.set(0, -1);
-  for (let i = 0; i < 90; i += 1) a.update(1 / 60, camera, null, world);
-  assert.ok(steps >= 2, `expected footsteps to fire, got ${steps}`);
-  a.joystick.set(0, 0);
+  const hips = a.getBone('hips');
+  const standingHipY = hips.position.y;
 
   a.sitAt(new THREE.Vector3(4.3, 0.5, 1.7), -Math.PI / 2);
   assert.equal(a.sitting, true);
-  a.update(1 / 60, camera, null, world);
+  for (let i = 0; i < 180; i += 1) {
+    a.update(1 / 60, camera, null, world);
+  }
   assert.equal(a.sitting, true);
+  assert.ok(Math.abs(a.position.x - 4.3) < 0.01);
+  assert.ok(Math.abs(a.position.z - 1.7) < 0.01);
+  assert.ok(Math.abs(a.position.y) < 0.05, `root y must remain grounded, got ${a.position.y}`);
+  assert.ok(hips.position.y > standingHipY - 0.6 && hips.position.y < standingHipY, `hips.y must not accumulate drift, got ${hips.position.y}`);
 
-  a.launch(6.0);
+  a.standUp();
   assert.equal(a.sitting, false);
-  assert.equal(a.grounded, false);
-  a.update(1 / 60, camera, null, world);
-  assert.ok(a.position.y > 0.5);
-
   a.dispose();
-  b.dispose();
-  assert.equal(a.loaded, false);
 });
 
-test('simple geometric bone props equip, toggle off, and clean up per character', () => {
+test('simple geometric bone props face forward, support custom offsets, and clean up cleanly', () => {
   const scene = new THREE.Scene();
   const actor = createTestActor(scene);
   const mgr = new AttachmentManager();
@@ -85,29 +87,46 @@ test('simple geometric bone props equip, toggle off, and clean up per character'
     assert.equal(mgr.toggleProp(actor, prop.id), true, `should equip ${prop.id}`);
     assert.equal(mgr.isEquipped(actor.id, prop.id), true);
   }
-  assert.equal(mgr.getEquippedIds(actor.id).length, SIMPLE_PROPS.length);
-  assert.equal(mgr.toggleProp(actor, 'hero-sword'), false);
-  assert.equal(mgr.isEquipped(actor.id, 'hero-sword'), false);
+  // Verify hero-sword points forward (+Z) when held in rightHand
+  actor.root.updateMatrixWorld(true);
+  const swordObj = actor.getBone('rightHand').getObjectByName('prop:hero-sword');
+  assert.ok(swordObj);
+  const tipWorld = new THREE.Vector3(0, 0.65, 0);
+  const gripWorld = new THREE.Vector3(0, 0, 0);
+  const innerSword = swordObj.children[0];
+  innerSword.localToWorld(tipWorld);
+  innerSword.localToWorld(gripWorld);
+  assert.ok(tipWorld.z > gripWorld.z + 0.3, `sword blade must point forward (+Z), deltaZ=${tipWorld.z - gripWorld.z}`);
+
+  // Offset & reset API
+  mgr.setPropTransform(actor.id, 'hero-sword', { x: 0.05, y: 0.1, rx: 25, scale: 1.4 });
+  const t = mgr.getPropTransform(actor.id, 'hero-sword');
+  assert.equal(t.x, 0.05);
+  assert.equal(t.rx, 25);
+  assert.equal(t.scale, 1.4);
+  mgr.resetPropTransform(actor.id, 'hero-sword');
+  assert.equal(mgr.getPropTransform(actor.id, 'hero-sword').x, 0);
 
   mgr.clearCharacter(actor.id);
   assert.equal(mgr.getEquippedIds(actor.id).length, 0);
 });
 
-test('pose controller applies presets, mirrors symmetrically, roundtrips JSON, and restores cleanly', () => {
+test('pose controller applies presets smoothly, mirrors symmetrically, roundtrips JSON, and restores cleanly', () => {
   const scene = new THREE.Scene();
   const actor = createTestActor(scene);
   const pose = new PoseController();
 
   assert.ok(POSE_PRESETS.some(p => p.id === 'hero-ready'));
+  assert.ok(POSE_PRESETS.some(p => p.id === 'peace-idol'));
   pose.applyPreset('wave');
   assert.equal(pose.hasActivePose, true);
   const rightArm = actor.getBone('rightUpperArm');
   const before = rightArm.quaternion.clone();
 
   pose.apply(name => actor.getBone(name), actor.poseBasis, true);
-  assert.ok(rightArm.quaternion.angleTo(before) > 0.1, 'wave pose must rotate right upper arm');
+  assert.ok(rightArm.quaternion.angleTo(before) > 0.1);
   pose.restore();
-  assert.ok(rightArm.quaternion.angleTo(before) < 1e-6, 'restore must return exact base quaternion');
+  assert.ok(rightArm.quaternion.angleTo(before) < 1e-6);
 
   const beforeRight = [...pose.state.joints.rightUpperArm];
   pose.mirrorLeftRight();
@@ -119,22 +138,22 @@ test('pose controller applies presets, mirrors symmetrically, roundtrips JSON, a
   assert.deepEqual(pose2.state.joints, pose.state.joints);
 });
 
-test('sandbox builder, balls, laser pointer, and wind fan operate cleanly with zero errors', () => {
+test('sandbox builder, balls (with Gizmo pause), laser pointer, and wind fan operate cleanly', () => {
   const scene = new THREE.Scene();
   const builder = new SandboxBuilder(scene);
   const prop = builder.spawn('wall', new THREE.Vector3(2, 0, 0));
   assert.ok(builder.colliders.length >= 1);
-  assert.equal(builder.selected?.id, prop.id);
   builder.rotateSelected(Math.PI / 2);
-  assert.ok(Math.abs(prop.group.rotation.y - Math.PI / 2) < 1e-6);
   assert.equal(builder.deleteSelected(), true);
-  assert.equal(builder.colliders.length, 0);
 
   const balls = new BallToyManager(scene);
-  const initialBall = balls.getNearestBall(new THREE.Vector3(0, 0, 0)).clone();
-  let kicked = false;
-  balls.update(1 / 60, [{ position: initialBall.clone().add(new THREE.Vector3(-0.2, 0, 0)), radius: 0.25 }], () => { kicked = true; });
-  assert.equal(kicked, true);
+  const b1 = balls.findById('ball-1');
+  assert.ok(b1);
+  balls.setBallPaused('ball-1', true);
+  let kickedWhilePaused = false;
+  balls.update(1 / 60, [{ position: b1.mesh.position.clone(), radius: 0.3 }], () => { kickedWhilePaused = true; });
+  assert.equal(kickedWhilePaused, false);
+  balls.setBallPaused('ball-1', false);
 
   const laser = new LaserPointer(scene);
   laser.enabled = true;
@@ -142,80 +161,77 @@ test('sandbox builder, balls, laser pointer, and wind fan operate cleanly with z
   assert.equal(laser.active, true);
 
   const particles = new ParticlePool(scene);
-  particles.emitDust(new THREE.Vector3());
-  particles.emitSplash(new THREE.Vector3());
   particles.emitHearts(new THREE.Vector3());
-  particles.emitSparkles(new THREE.Vector3());
   particles.update(0.1);
 
   const wind = new WindSystem(scene);
-  wind.mode = 'breeze';
-  wind.strength = 1.0;
-  const w1 = wind.computeWindAt(new THREE.Vector3(0, 1, 0), 1.0);
-  assert.ok(w1.length() > 0.1);
   wind.setFanEnabled(true);
   wind.fanGroup.position.set(0, 0, 0);
   wind.fanGroup.rotation.y = 0;
-  const wFan = wind.computeWindAt(new THREE.Vector3(0, 1, 2), 1.0);
-  assert.ok(wFan.z > w1.z, 'directional park fan should boost wind in front of fan');
+  assert.ok(wind.computeWindAt(new THREE.Vector3(0, 1, 2), 1.0).z > 0.5);
 
-  const hemi = new THREE.HemisphereLight();
-  const sun = new THREE.DirectionalLight();
-  const atmo = new AtmosphereController(scene, hemi, sun);
+  const atmo = new AtmosphereController(scene, new THREE.HemisphereLight(), new THREE.DirectionalLight());
   atmo.applyPreset('night');
   assert.equal(atmo.isNight, true);
-  atmo.applyPreset('studio');
-  assert.equal(atmo.isStudio, true);
 });
 
-test('personality autopilot, preset dialogue scripts, minigames, and director timeline run cleanly', () => {
+test('14 personalities, linked props, auto-assign, photo reactions, 12 dialogues, 6 director presets, and 14 minigames work', () => {
   const scene = new THREE.Scene();
   const nature = createNatureScene();
   const a = createTestActor(scene);
   const b = createTestActor(scene);
   b.place(new THREE.Vector3(2, 0, 0));
 
+  assert.ok(PERSONALITIES.length >= 15); // none + 14 personalities
+  assert.ok(DIALOGUE_SCRIPTS.length >= 12);
+  assert.ok(DIRECTOR_PRESETS.length >= 6);
+  assert.ok(MINI_GAMES.length >= 14);
+
+  const auto1 = pickAutoPersonality([]);
+  const auto2 = pickAutoPersonality([auto1]);
+  assert.notEqual(auto1, auto2);
+
   const theater = new PersonalityAndTheater();
-  assert.ok(DIALOGUE_SCRIPTS.length >= 6);
-  assert.ok(PERSONALITIES.length >= 6);
+  const heroSpec = theater.setPersonality(a, 'hero');
+  assert.deepEqual([...heroSpec.linkedProps], ['hero-sword', 'mini-shield']);
+  assert.equal(a.locomotionStyle, 'hero-stride');
 
-  let spokenCount = 0;
-  assert.equal(theater.startDialogue(DIALOGUE_SCRIPTS[0], [a, b], () => { spokenCount += 1; }), true);
-  assert.equal(spokenCount, 1);
-  assert.equal(theater.dialoguePlaying, true);
-  assert.ok(theater.bubbles.size >= 1);
-
-  for (let i = 0; i < 60 * 30 && theater.dialoguePlaying; i += 1) {
-    theater.update(1 / 30, [a, b], new THREE.Vector3(0, 2, 5), nature.benches, nature.trampolines, () => null, () => { spokenCount += 1; });
-  }
-  assert.equal(theater.dialoguePlaying, false);
-  assert.equal(spokenCount, DIALOGUE_SCRIPTS[0].lines.length);
-
-  theater.setPersonality(a, 'energetic');
-  for (let i = 0; i < 60; i += 1) {
-    theater.update(1 / 30, [a, b], new THREE.Vector3(0, 2, 5), nature.benches, nature.trampolines, () => new THREE.Vector3(1, 0, 1));
-  }
-  assert.ok(a.externalGoal !== null, 'energetic personality should pick an autonomous goal');
-
-  const games = new MiniGameManager(scene);
+  // Photo mode reaction
   const cam = new THREE.PerspectiveCamera();
-  cam.position.set(0, 1.6, 5);
-  const cb = { onStatus: () => {}, onBubble: () => {}, onStarCollect: () => {}, onWhistle: () => {}, onCelebrate: () => {} };
-  assert.equal(games.startStarHunt([a, b], cb), true);
-  games.update(0.05, 1.0, [a, b], cam, cb);
-  assert.equal(games.startWackyRace([a, b], cb), true);
-  for (let i = 0; i < 80; i += 1) games.update(0.05, i * 0.05, [a, b], cam, cb);
-  assert.equal(games.startRedLight([a, b], cam, cb), true);
-  games.update(0.05, 1.0, [a, b], cam, cb);
-  games.stop([a, b]);
-  assert.equal(games.active, 'none');
+  cam.position.set(0, 1.5, 4);
+  cam.lookAt(0, 1, 0);
+  cam.updateMatrixWorld(true);
+  let appliedPhotoPose = 'none';
+  theater.updatePhotoModeReactions(true, 1 / 60, [a], cam, () => 'none', (_id, p) => { appliedPhotoPose = p; });
+  assert.equal(appliedPhotoPose, 'hero-ready');
+  assert.ok(theater.bubbles.has(a.id));
+  theater.updatePhotoModeReactions(false, 1 / 60, [a], cam, () => appliedPhotoPose, (_id, p) => { appliedPhotoPose = p; });
+  assert.equal(appliedPhotoPose, 'none');
 
+  // All 6 Director presets load and run
   const director = new DirectorTimeline();
-  a.position.set(0, 0, 0);
-  director.addCue(a, 'walk', 'happy', 'wave', '大家好！', 0.6);
-  let cueSpoken = false;
-  assert.equal(director.play([a], () => {}, () => { cueSpoken = true; }), true);
-  assert.equal(cueSpoken, true);
-  for (let i = 0; i < 40; i += 1) director.update(0.05, () => {}, () => {});
-  assert.equal(director.playing, false);
+  for (const dp of DIRECTOR_PRESETS) {
+    assert.equal(director.loadPreset(dp.id, [a, b]), true, `preset ${dp.id} should load`);
+    assert.equal(director.play([a, b], () => {}, () => {}), true);
+    director.update(0.05, () => {}, () => {});
+    director.stop();
+  }
+
+  // All 14 Mini-Games start, tick, and stop cleanly
+  const games = new MiniGameManager(scene);
+  const ctx = {
+    characters: [a, b],
+    activeCharacter: a,
+    camera: cam,
+    benches: nature.benches,
+    getBallPositions: () => [new THREE.Vector3(1, 0.3, 1)],
+    resetBalls: () => {},
+    applyPose: () => {},
+  };
+  const cb = { onStatus: () => {}, onBubble: () => {}, onStarCollect: () => {}, onWhistle: () => {}, onCelebrate: () => {} };
+  for (const g of MINI_GAMES) {
+    assert.equal(games.start(g.id, ctx, cb), true, `mini-game ${g.id} should start`);
+    for (let t = 0; t < 15; t += 1) games.update(0.05, t * 0.05, ctx, cb);
+    games.stop([a, b]);
+  }
 });

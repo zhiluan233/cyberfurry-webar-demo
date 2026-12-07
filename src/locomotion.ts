@@ -4,7 +4,8 @@ import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 export type LocomotionStyle =
   | 'default' | 'walk' | 'run' | 'sprint' | 'sneak' | 'crouch' | 'crawl' | 'ladder'
   | 'stairs-up' | 'stairs-down' | 'backward' | 'strafe-left' | 'strafe-right'
-  | 'hop' | 'swim' | 'balance' | 'march' | 'tiptoe' | 'wade' | 'skate' | 'limping' | 'dance';
+  | 'hop' | 'swim' | 'balance' | 'march' | 'tiptoe' | 'wade' | 'skate' | 'limping' | 'dance'
+  | 'hero-stride' | 'skip' | 'catwalk' | 'drowsy' | 'float-gliding' | 'swagger';
 
 export interface LocomotionDefinition {
   id: LocomotionStyle;
@@ -37,6 +38,12 @@ export const LOCOMOTION_STYLES: readonly LocomotionDefinition[] = [
   { id: 'skate', label: '滑步', description: '交替向侧后方蹬伸，屈膝滑行与骨盆侧移。', speedMultiplier: 1.45, capsuleScale: 0.9 },
   { id: 'limping', label: '跛行', description: '不对称支撑时间、右腿减负、肩部补偿。', speedMultiplier: 0.5, capsuleScale: 1 },
   { id: 'dance', label: '律动步', description: '左右交替向前落脚、蹬地与回收，肩髋反扭并配合手臂律动。', speedMultiplier: 0.65, capsuleScale: 1 },
+  { id: 'hero-stride', label: '勇者大步', description: '挺胸昂首、自信大步前行，右手保持持剑戒备姿态。', speedMultiplier: 1.15, capsuleScale: 1 },
+  { id: 'skip', label: '雀跃蹦跳', description: '轻快高抬腿与欢快摆臂，充满元气与节奏感。', speedMultiplier: 1.25, capsuleScale: 1 },
+  { id: 'catwalk', label: '优雅猫步', description: '平滑骨盆画八字摇曳、肩颈稳健、从容优雅的 T 台步态。', speedMultiplier: 0.85, capsuleScale: 1 },
+  { id: 'drowsy', label: '迷糊梦游步', description: '低重心拖沓碎步、微微点头垂肩，像还没睡醒。', speedMultiplier: 0.44, capsuleScale: 0.94 },
+  { id: 'float-gliding', label: '轻盈小碎步', description: '前脚掌轻盈滑步、双臂舒展微扬，如天使般飘逸。', speedMultiplier: 0.88, capsuleScale: 1 },
+  { id: 'swagger', label: '整活摇摆步', description: '夸张肩部律动、俏皮晃头与弹性迈步，气场拉满。', speedMultiplier: 0.92, capsuleScale: 1 },
 ];
 
 const BONE_NAMES: VRMHumanBoneName[] = [
@@ -83,6 +90,12 @@ const GROUND_GAITS: Partial<Record<LocomotionStyle, GroundGait>> = {
   tiptoe: { stride: 0.75, stance: 0.62, clearance: 0.12, knee: 0.2, roll: 0.04 },
   wade: { stride: 0.85, stance: 0.65, clearance: 0.32, knee: 0.25, roll: 0.06 },
   dance: { stride: 1.25, stance: 0.6, clearance: 0.26, knee: 0.32, roll: 0.09 },
+  'hero-stride': { stride: 1.38, stance: 0.56, clearance: 0.18, knee: 0.16, roll: 0.14 },
+  skip: { stride: 1.48, stance: 0.46, clearance: 0.34, knee: 0.38, roll: 0.16 },
+  catwalk: { stride: 1.08, stance: 0.62, clearance: 0.11, knee: 0.12, roll: 0.11 },
+  drowsy: { stride: 0.68, stance: 0.72, clearance: 0.07, knee: 0.28, roll: 0.04 },
+  'float-gliding': { stride: 0.9, stance: 0.62, clearance: 0.16, knee: 0.14, roll: 0.09 },
+  swagger: { stride: 1.24, stance: 0.58, clearance: 0.19, knee: 0.24, roll: 0.13 },
 };
 
 /** Animates normalized humanoid bones from a T-pose rest pose.
@@ -510,15 +523,19 @@ export class ProceduralLocomotion {
 
   private idlePose(bounce: number): void {
     const breath = Math.sin(this.time * 1.9);
-    this.set('spine', 0.018 + breath * 0.008);
-    this.set('chest', -0.012 + breath * 0.012);
-    this.set('head', -0.01, Math.sin(this.time * 0.5) * 0.035 * (1 - this.activity));
+    const sway = Math.sin(this.time * 0.72) * (1 - this.activity);
+    this.set('hips', 0, sway * 0.025, sway * 0.015);
+    this.set('spine', 0.018 + breath * 0.009, -sway * 0.015, -sway * 0.012);
+    this.set('chest', -0.012 + breath * 0.014, 0, 0);
+    this.set('neck', -breath * 0.006, 0, -sway * 0.008);
+    this.set('head', -0.01 + breath * 0.006, Math.sin(this.time * 0.5) * 0.045 * (1 - this.activity), sway * 0.016);
     this.offset.y = breath * 0.003 * bounce;
     for (const side of ['left', 'right'] as const) {
       const sign = side === 'left' ? 1 : -1;
-      this.set(`${side}UpperArm`, -0.035, 0, -sign * 1.43);
-      this.set(`${side}LowerArm`, 0, -sign * 0.14);
-      this.set(`${side}Hand`, 0.02, 0, sign * 0.04);
+      this.set(`${side}Shoulder`, 0, 0, sign * (0.012 + breath * 0.012));
+      this.set(`${side}UpperArm`, -0.035 + sway * sign * 0.018, 0, -sign * (1.43 - breath * 0.015));
+      this.set(`${side}LowerArm`, 0, -sign * (0.14 + Math.max(0, breath) * 0.025));
+      this.set(`${side}Hand`, 0.02 + breath * 0.015, 0, sign * 0.04);
       this.set(`${side}UpperLeg`, -0.035);
       this.set(`${side}LowerLeg`, 0.07);
       this.set(`${side}Foot`, -0.035);
@@ -590,9 +607,12 @@ export class ProceduralLocomotion {
       bodyHeight = THREE.MathUtils.lerp(dimensions.height, bodyHeight, a);
     }
     this.offset.y = (bodyHeight - dimensions.height) / this.legHeight;
-    this.offset.x = Math.sin(this.phase) * (style==='dance'?0.06:0.012) * a;
-    const pelvisPitch=style==='sneak'?0.22:style==='crouch'?0.1:style==='sprint'?0.14*a:style==='run'?0.04*a:0;
-    this.set('hips', pelvisPitch, Math.sin(this.phase) * (style==='dance'?0.2:0.025) * a, style==='dance'?Math.sin(this.phase)*0.045*a:0);
+    const swayAmp = style === 'dance' ? 0.06 : style === 'catwalk' ? 0.045 : style === 'swagger' ? 0.04 : 0.014;
+    this.offset.x = Math.sin(this.phase) * swayAmp * a;
+    const pelvisPitch = style === 'sneak' ? 0.22 : style === 'crouch' ? 0.1 : style === 'sprint' ? 0.14 * a : style === 'run' ? 0.04 * a : style === 'drowsy' ? 0.08 * a : 0;
+    const pelvisYaw = style === 'dance' ? 0.2 : style === 'catwalk' ? 0.16 : style === 'swagger' ? 0.14 : style === 'hero-stride' ? 0.08 : 0.035;
+    const pelvisRoll = style === 'dance' ? 0.045 : style === 'catwalk' ? 0.085 : style === 'swagger' ? 0.06 : 0.018;
+    this.set('hips', pelvisPitch, Math.sin(this.phase) * pelvisYaw * a, Math.sin(this.phase) * pelvisRoll * a);
     for (const target of targets) {
       const leg = this.legs.get(target.side);
       if (!leg) continue;
@@ -601,18 +621,64 @@ export class ProceduralLocomotion {
       const distance = clamp(Math.hypot(y, target.z), minReach, leg.thigh + leg.shin - 0.0001);
       const knee = Math.acos(clamp((distance * distance - leg.thigh * leg.thigh - leg.shin * leg.shin) / (2 * leg.thigh * leg.shin), -1, 1));
       const hip = Math.atan2(-target.z, y) - Math.atan2(leg.shin * Math.sin(knee), leg.thigh + leg.shin * Math.cos(knee));
-      this.set(`${target.side}UpperLeg`, hip-pelvisPitch);
+      const adduction = style === 'catwalk' ? -(target.side === 'left' ? 1 : -1) * 0.075 * a : 0;
+      this.set(`${target.side}UpperLeg`, hip - pelvisPitch, 0, adduction);
       this.set(`${target.side}LowerLeg`, knee);
-      this.set(`${target.side}Foot`, -hip - knee + target.roll);
+      this.set(`${target.side}Foot`, -hip - knee + target.roll, 0, -adduction);
       this.set(`${target.side}Toes`, target.toe);
       const sign = target.side === 'left' ? 1 : -1;
-      // Keep the opposite arm forward as the leg advances; the old sine phase
-      // put the arm and planted foot on unrelated portions of the cycle.
       const arm = Math.cos(this.phase + (target.side === 'right' ? Math.PI : 0));
-      if (!['balance','wade','stairs-up','stairs-down','dance'].includes(style)) {
-        this.set(`${target.side}UpperArm`, arm*(style==='sprint'?1.15:running?0.62:0.36)*a-(style==='sneak'?0.55:low?0.3:0.03),0,-sign*(style==='sneak'?1.05:low?1.2:1.43));
-        this.set(`${target.side}LowerArm`,0,-sign*(style==='sprint'?1.48+arm*0.29*a:running?1.12+arm*0.15*a:low?0.9:0.2+Math.max(0,-arm)*0.25*a));
+      if (!['balance', 'wade', 'stairs-up', 'stairs-down', 'dance', 'hero-stride', 'skip', 'catwalk', 'drowsy', 'float-gliding', 'swagger'].includes(style)) {
+        this.set(`${target.side}UpperArm`, arm * (style === 'sprint' ? 1.15 : running ? 0.62 : 0.36) * a - (style === 'sneak' ? 0.55 : low ? 0.3 : 0.03), 0, -sign * (style === 'sneak' ? 1.05 : low ? 1.2 : 1.43));
+        this.set(`${target.side}LowerArm`, 0, -sign * (style === 'sprint' ? 1.48 + arm * 0.29 * a : running ? 1.12 + arm * 0.15 * a : low ? 0.9 : 0.2 + Math.max(0, -arm) * 0.25 * a));
+      } else if (style === 'hero-stride') {
+        if (target.side === 'right') {
+          this.set('rightUpperArm', -0.42 - arm * 0.18 * a, 0.14, 1.02);
+          this.set('rightLowerArm', 0, 1.05 + arm * 0.12 * a);
+        } else {
+          this.set('leftUpperArm', arm * 0.52 * a - 0.06, 0, -1.24);
+          this.set('leftLowerArm', 0, -(0.45 + Math.max(0, -arm) * 0.35 * a));
+        }
+      } else if (style === 'skip') {
+        this.set(`${target.side}UpperArm`, arm * 0.78 * a - 0.18, 0, -sign * 1.18);
+        this.set(`${target.side}LowerArm`, 0, -sign * (0.68 + Math.max(0, arm) * 0.42 * a));
+      } else if (style === 'catwalk') {
+        this.set(`${target.side}UpperArm`, arm * 0.26 * a + 0.06, 0, -sign * 1.38);
+        this.set(`${target.side}LowerArm`, 0, -sign * (0.14 + Math.max(0, -arm) * 0.14 * a));
+      } else if (style === 'drowsy') {
+        this.set(`${target.side}UpperArm`, -0.22 + arm * 0.18 * a, 0, -sign * 1.34);
+        this.set(`${target.side}LowerArm`, 0, -sign * (0.36 + Math.abs(arm) * 0.14 * a));
+      } else if (style === 'float-gliding') {
+        this.set(`${target.side}UpperArm`, Math.sin(this.phase + sign) * 0.16 * a - 0.08, 0, -sign * (0.86 + Math.sin(this.time * 2.2) * 0.08));
+        this.set(`${target.side}LowerArm`, 0, -sign * (0.28 + Math.sin(this.phase) * 0.08 * a));
+      } else if (style === 'swagger') {
+        this.set(`${target.side}UpperArm`, arm * 0.55 * a - 0.08, 0, -sign * (1.12 - Math.abs(arm) * 0.16 * a));
+        this.set(`${target.side}LowerArm`, 0, -sign * (0.72 + Math.max(0, -arm) * 0.35 * a));
       }
+    }
+    // Expressive upper-body refinements for personality gaits
+    if (style === 'hero-stride') {
+      this.set('spine', -0.05 * a, -Math.sin(this.phase) * 0.09 * a);
+      this.set('chest', -0.06 * a, -Math.sin(this.phase) * 0.06 * a);
+      this.set('head', -0.05 * a, Math.sin(this.phase) * 0.04 * a);
+    } else if (style === 'skip') {
+      this.set('spine', 0.06 * a, -Math.sin(this.phase) * 0.12 * a, Math.sin(this.phase) * 0.06 * a);
+      this.set('head', -0.08 * a, 0, -Math.sin(this.phase) * 0.11 * a);
+    } else if (style === 'catwalk') {
+      this.set('spine', -0.04, -Math.sin(this.phase) * 0.1 * a, -Math.sin(this.phase) * 0.075 * a);
+      this.set('chest', -0.03, -Math.sin(this.phase) * 0.06 * a);
+      this.set('head', -0.04, Math.sin(this.phase) * 0.03 * a);
+    } else if (style === 'drowsy') {
+      this.set('spine', 0.18, 0, Math.sin(this.phase) * 0.06 * a);
+      this.set('chest', 0.12);
+      this.set('head', 0.24 + Math.sin(this.time * 2.1) * 0.08, Math.sin(this.phase * 0.5) * 0.12, Math.sin(this.phase) * 0.12);
+    } else if (style === 'float-gliding') {
+      this.set('spine', 0.04, -Math.sin(this.phase) * 0.06 * a, Math.sin(this.phase) * 0.05 * a);
+      this.set('head', -0.04, Math.sin(this.time * 1.1) * 0.06, -Math.sin(this.phase) * 0.06 * a);
+    } else if (style === 'swagger') {
+      this.set('spine', -0.04, -Math.sin(this.phase) * 0.16 * a, -Math.sin(this.phase) * 0.11 * a);
+      this.set('chest', -0.03, -Math.sin(this.phase) * 0.12 * a);
+      this.set('head', -0.04, Math.sin(this.phase) * 0.08 * a, Math.sin(this.phase) * 0.09 * a);
     }
   }
 

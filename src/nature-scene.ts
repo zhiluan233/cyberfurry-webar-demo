@@ -21,11 +21,10 @@ export interface BenchSpot {
   yaw: number;
 }
 
-export interface TrampolineSpot {
-  position: THREE.Vector3;
-  radius: number;
-  bounceVelocity: number;
-  matMesh: THREE.Mesh;
+export interface MovableItem {
+  id: string;
+  label: string;
+  object: THREE.Object3D;
 }
 
 export interface NatureSceneResult {
@@ -33,7 +32,7 @@ export interface NatureSceneResult {
   colliders: THREE.Mesh[];
   stations: DemoStation[];
   benches: BenchSpot[];
-  trampolines: TrampolineSpot[];
+  movables: Map<string, MovableItem>;
   getSurfaceType: (position: THREE.Vector3) => SurfaceType;
   getSuggestedGait: (position: THREE.Vector3, previousY?: number) => LocomotionStyle | null;
   updateEnvironment: (time: number, delta: number, windStrength: number, windAngleRad: number, isNight: boolean) => void;
@@ -195,7 +194,15 @@ export function createNatureScene(): NatureSceneResult {
   const colliders: THREE.Mesh[] = [];
   const stations: DemoStation[] = [];
   const benches: BenchSpot[] = [];
-  const trampolines: TrampolineSpot[] = [];
+  const movables = new Map<string, MovableItem>();
+  let movableSeq = 1;
+  const registerMovable = (object: THREE.Object3D, label: string): void => {
+    const id = `map-item-${movableSeq++}`;
+    object.traverse(child => {
+      if (child instanceof THREE.Mesh) child.userData.movableId = id;
+    });
+    movables.set(id, { id, label, object });
+  };
 
   const grassTex = createProceduralTexture('grass', 18, 18);
   const sandTex = createProceduralTexture('sand', 8, 8);
@@ -304,21 +311,33 @@ export function createNatureScene(): NatureSceneResult {
     benchGroup.position.set(x, 0, z);
     benchGroup.rotation.y = yaw;
     group.add(benchGroup);
+    registerMovable(benchGroup, label ?? `公园长椅 ${benchIndex}`);
     benches.push({
       id: `bench-${benchIndex}`,
       label: label ?? `公园长椅 ${benchIndex}`,
-      position: new THREE.Vector3(x + Math.sin(yaw) * 0.06, 0.5, z + Math.cos(yaw) * 0.06),
+      position: new THREE.Vector3(x + Math.sin(yaw) * 0.24, 0.5, z + Math.cos(yaw) * 0.24),
       yaw,
     });
   };
   const planter = (x: number, z: number, w: number, d: number, height = 0.65) => {
-    box(x, height / 2, z, w, height, d, paleStone);
-    box(x, height + 0.12, z, w * 0.86, 0.25, d * 0.82, darkGrass, false);
+    const pGroup = new THREE.Group();
+    pGroup.position.set(x, 0, z);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), paleStone);
+    base.position.set(0, height / 2, 0);
+    base.castShadow = true; base.receiveShadow = true;
+    base.userData.isEnvironmentCollider = true;
+    colliders.push(base);
+    const bush = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.25, d * 0.82), darkGrass);
+    bush.position.set(0, height + 0.12, 0);
+    bush.receiveShadow = true;
+    pGroup.add(base, bush);
     for (let i = 0; i < 5; i += 1) {
       const flower = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 0), i % 2 ? coral : mint);
-      flower.position.set(x - w * 0.32 + w * 0.16 * i, height + 0.27, z + Math.sin(i * 2) * d * 0.22);
-      add(flower);
+      flower.position.set(-w * 0.32 + w * 0.16 * i, height + 0.27, Math.sin(i * 2) * d * 0.22);
+      pGroup.add(flower);
     }
+    group.add(pGroup);
+    registerMovable(pGroup, '公园花箱');
   };
   const station = (entry: DemoStation) => stations.push(entry);
 
@@ -346,6 +365,12 @@ export function createNatureScene(): NatureSceneResult {
   station({ id: 'garden-walk', label: '漫步 · 中央广场', description: '平坦步道观察脚掌落地、膝盖缓冲和手臂反向摆动。', style: 'walk', waypoints: [point(-2.7, 3), point(-2.7, -2.7), point(2.7, -2.7), point(2.7, 3)], cameraPosition: point(8, 11, 7) });
   station({ id: 'garden-march', label: '行进 · 仪仗步道', description: '高抬膝与屈肘摆臂，沿广场南侧整齐行进。', style: 'march', waypoints: [point(-3, 5.8), point(3, 5.8), point(3, 3)], cameraPosition: point(7, 11, 5) });
   station({ id: 'garden-dance', label: '舞步 · 广场舞台', description: '低重心侧移、交替点步与手臂节奏，观察全身协调。', style: 'dance', waypoints: ellipseRoute(0, 0, 1.8, 1.8), cameraPosition: point(6, 8, 4) });
+  station({ id: 'garden-hero', label: '勇者大步 · 出征广场', description: '挺胸昂首、右手戒备，气势十足地阔步前行。', style: 'hero-stride', waypoints: [point(-3, 2.2), point(3, 2.2)], cameraPosition: point(6, 7, 4.5) });
+  station({ id: 'garden-skip', label: '雀跃蹦跳 · 活力步道', description: '欢快轻盈的蹦跳步态，元气满满。', style: 'skip', waypoints: [point(-2.8, -2.2), point(2.8, -2.2)], cameraPosition: point(6, 4, 4.5) });
+  station({ id: 'garden-catwalk', label: '优雅猫步 · T 台秀', description: '骨盆画八字摇曳、肩颈稳健的优雅猫步。', style: 'catwalk', waypoints: [point(0, 3.6), point(0, -3.6)], cameraPosition: point(5.5, 2, 4.2) });
+  station({ id: 'garden-drowsy', label: '梦游步 · 迷糊散步', description: '慢悠悠点头垂肩的瞌睡碎步。', style: 'drowsy', waypoints: [point(-2.4, 0), point(2.4, 0)], cameraPosition: point(5.5, 6, 4) });
+  station({ id: 'garden-float', label: '轻盈小碎步 · 天使滑步', description: '双臂舒展微扬、轻盈飘逸的小碎步。', style: 'float-gliding', waypoints: ellipseRoute(0, 0, 2.1, 2.1, 16), cameraPosition: point(6, 8, 4.5) });
+  station({ id: 'garden-swagger', label: '摇摆步 · 整活气场', description: '肩部律动与俏皮晃头的整活步态。', style: 'swagger', waypoints: [point(2.8, 2.5), point(-2.8, -2.5)], cameraPosition: point(6, 8, 4.5) });
 
   // Two-lane oval: painted markings never obstruct movement.
   const trackShape = new THREE.Shape();
@@ -375,8 +400,17 @@ export function createNatureScene(): NatureSceneResult {
   for (let i = 0; i < 3; i += 1) {
     const x = i % 2 ? 1 : -1;
     const z = -8.7 - i * 3;
-    box(x, 0.7, z, 5.1, 1.4, 0.45, slate);
-    box(x, 1.43, z, 5.2, 0.08, 0.54, mint, false);
+    const wallGroup = new THREE.Group();
+    wallGroup.position.set(x, 0, z);
+    const wMesh = new THREE.Mesh(new THREE.BoxGeometry(5.1, 1.4, 0.45), slate);
+    wMesh.position.y = 0.7; wMesh.castShadow = true; wMesh.receiveShadow = true;
+    wMesh.userData.isEnvironmentCollider = true;
+    colliders.push(wMesh);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.08, 0.54), mint);
+    cap.position.y = 1.43; cap.receiveShadow = true;
+    wallGroup.add(wMesh, cap);
+    group.add(wallGroup);
+    registerMovable(wallGroup, `迷宫墙 ${i + 1}`);
     disk(i % 2 ? -3.1 : 3.1, z, 0.35, coral, 0.025);
   }
   disk(0, -6.7, 0.5, mint, 0.027);
@@ -500,33 +534,13 @@ export function createNatureScene(): NatureSceneResult {
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.45, 8), coral);
     cone.position.set(x, 0.225, z);
     add(cone, true);
+    registerMovable(cone, '练习场雪糕筒');
   }
   sign(-17.8, -9, '09 / 多向步态练习场', 'STRAFE · BACKWARD · SKATE');
   station({ id: 'court-backward', label: '倒退 · 多向练习场', description: '身体保持反向朝向，短步后撤并通过脚踝完成触地。', style: 'backward', waypoints: [point(-16, -15.4), point(-10, -15.4)], cameraPosition: point(-13, -7, 4.5) });
   station({ id: 'court-strafe-left', label: '左侧移 · 多向练习场', description: '面向侧方的并步移动，膝盖弯曲并保持躯干稳定。', style: 'strafe-left', waypoints: [point(-16, -13.4), point(-10, -13.4)], cameraPosition: point(-13, -7, 4.5) });
   station({ id: 'court-strafe-right', label: '右侧移 · 多向练习场', description: '镜像侧移节奏，观察领步腿与跟随腿的不同落脚阶段。', style: 'strafe-right', waypoints: [point(-10, -12.4), point(-16, -12.4)], cameraPosition: point(-13, -7, 4.5) });
   station({ id: 'court-skate', label: '滑行 · 椭圆练习场', description: '交替向外蹬腿、屈膝滑行与上身侧向重心转移。', style: 'skate', waypoints: ellipseRoute(-13, -13.5, 3.45, 2.15), cameraPosition: point(-20, -6, 7) });
-
-  // Interactive Trampoline in open grassy area (-5.8, 5.8), completely clear of all demo routes.
-  const trampPos = new THREE.Vector3(-5.8, 0, 5.8);
-  const trampRim = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.09, 10, 28), coral);
-  trampRim.rotation.x = Math.PI / 2;
-  trampRim.position.set(trampPos.x, 0.24, trampPos.z);
-  add(trampRim, false);
-  const trampMat = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.1, 1.1, 0.14, 24),
-    new THREE.MeshStandardMaterial({ color: 0x264b54, roughness: 0.72 }),
-  );
-  trampMat.position.set(trampPos.x, 0.17, trampPos.z);
-  trampMat.name = 'Park trampoline mat';
-  add(trampMat, true);
-  const trampRing = disk(trampPos.x, trampPos.z, 0.58, mint, 0.246);
-  trampRing.name = 'Trampoline target ring';
-  for (let i = 0; i < 6; i += 1) {
-    const a = (i / 6) * Math.PI * 2;
-    pole(trampPos.x + Math.cos(a) * 1.12, trampPos.z + Math.sin(a) * 1.12, 0.24, 0.04, metal, 0, false);
-  }
-  trampolines.push({ position: trampPos, radius: 1.05, bounceVelocity: 6.4, matMesh: trampMat });
 
   // Behavior stations
   for (const x of [-2.5, 2.5]) for (const z of [-2.5, 2.5]) disk(x, z, 0.14, coral, 0.03);
@@ -556,18 +570,24 @@ export function createNatureScene(): NatureSceneResult {
     const z = Math.sin(angle) * boundaryRadius;
     if (Math.abs(x) < 4 && z > 0) continue;
     const height = 2 + i % 4 * 0.18;
-    pole(x, z, height, 0.17, darkWood);
+    const treeGroup = new THREE.Group();
+    treeGroup.position.set(x, 0, z);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, height, 8), darkWood);
+    trunk.position.y = height / 2; trunk.castShadow = true; trunk.receiveShadow = true;
+    trunk.userData.isEnvironmentCollider = true;
+    colliders.push(trunk);
     const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 1), foliage[i % 3]);
-    crown.position.set(x, height + 0.57, z);
-    crown.scale.y = 1.18;
-    crown.rotation.y = i * 0.7;
-    add(crown).castShadow = true;
+    crown.position.set(0, height + 0.57, 0);
+    crown.scale.y = 1.18; crown.rotation.y = i * 0.7; crown.castShadow = true;
     const topCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.68, 1), foliage[(i + 1) % 3]);
-    topCrown.position.set(x + Math.cos(i) * 0.22, height + 1.45, z + Math.sin(i) * 0.22);
-    add(topCrown).castShadow = true;
+    topCrown.position.set(Math.cos(i) * 0.22, height + 1.45, Math.sin(i) * 0.22);
+    topCrown.castShadow = true;
+    treeGroup.add(trunk, crown, topCrown);
+    group.add(treeGroup);
+    registerMovable(treeGroup, '公园树木');
   }
 
-  // Stylized Park Lampposts (non-solid decorative posts placed cleanly along outer borders)
+  // Stylized Park Lampposts (movable!)
   const lampBulbMat = new THREE.MeshStandardMaterial({
     color: 0xfff5d6,
     emissive: 0xffd27d,
@@ -580,13 +600,17 @@ export function createNatureScene(): NatureSceneResult {
     [7.4, -14.8], [-5.2, -16.8],
   ];
   for (const [lx, lz] of lampCoords) {
-    pole(lx, lz, 2.9, 0.055, metal, 0, false);
+    const lampGroup = new THREE.Group();
+    lampGroup.position.set(lx, 0, lz);
+    const lp = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 2.9, 8), metal);
+    lp.position.y = 1.45; lp.castShadow = true;
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.16, 6), metal);
-    cap.position.set(lx, 3.08, lz);
-    add(cap, false);
+    cap.position.y = 3.08;
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), lampBulbMat);
-    bulb.position.set(lx, 2.92, lz);
-    group.add(bulb);
+    bulb.position.y = 2.92;
+    lampGroup.add(lp, cap, bulb);
+    group.add(lampGroup);
+    registerMovable(lampGroup, '公园路灯');
   }
   const nightLights: THREE.PointLight[] = [
     new THREE.PointLight(0xffcf78, 0, 18, 1.5),
@@ -611,7 +635,6 @@ export function createNatureScene(): NatureSceneResult {
     if (Math.hypot((x - 12.1) / 5.0, (z - 12.1) / 3.8) < 1) return false; // pond
     if (x > -17.2 && x < -4.5 && z > 9.5 && z < 16.5) return false; // balance + hop stones
     if (x > -18 && x < -8 && z > -17 && z < -9.5) return false; // court
-    if (Math.hypot(x - trampPos.x, z - trampPos.z) < 1.8) return false; // trampoline
     return true;
   };
 
@@ -804,5 +827,5 @@ export function createNatureScene(): NatureSceneResult {
     }
   };
 
-  return { group, colliders, stations, benches, trampolines, getSurfaceType, getSuggestedGait, updateEnvironment };
+  return { group, colliders, stations, benches, movables, getSurfaceType, getSuggestedGait, updateEnvironment };
 }

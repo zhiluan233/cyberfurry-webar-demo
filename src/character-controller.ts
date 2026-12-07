@@ -82,6 +82,8 @@ export class CharacterController {
   private baseModelScale = 1;
   private baseModelOffsetY = 0;
   private seatTargetYaw = 0;
+  private seatedSaved = new Map<THREE.Object3D, { quat: THREE.Quaternion; pos?: THREE.Vector3 }>();
+  private headOverlaySaved: { bone: THREE.Object3D; quat: THREE.Quaternion } | null = null;
   private previousPhase = 0;
   private wasGroundedBeforeUpdate = true;
   private blinkTimer = 2.4 + Math.random() * 2.5;
@@ -175,7 +177,8 @@ export class CharacterController {
     this.cancelRoute();
     this.externalGoal = null;
     this.sitting = true;
-    this.position.copy(seatPosition);
+    // Place root on ground directly at bench seat front/center so legs rest naturally on floor
+    this.position.set(seatPosition.x, Math.max(0, seatPosition.y - 0.5), seatPosition.z);
     this.root.rotation.y = seatYaw;
     this.seatTargetYaw = seatYaw;
     this.velocityY = 0;
@@ -186,10 +189,11 @@ export class CharacterController {
 
   standUp(): void {
     if (!this.sitting) return;
+    this.restoreSeatedPosture();
     this.sitting = false;
     // Step slightly forward off the bench seat
-    this.position.x += Math.sin(this.seatTargetYaw) * 0.45;
-    this.position.z += Math.cos(this.seatTargetYaw) * 0.45;
+    this.position.x += Math.sin(this.seatTargetYaw) * 0.52;
+    this.position.z += Math.cos(this.seatTargetYaw) * 0.52;
     this.grounded = false;
     this.activity = '待命';
   }
@@ -380,6 +384,7 @@ export class CharacterController {
   setNavigationMode(mode: NavigationMode): void { this.navigator.mode = mode; this.navigator.reset(); }
 
   setLocomotion(style: LocomotionStyle): void {
+    if (this.locomotionStyle === style) return;
     const nextHeight = this.capsuleHeight * (LOCOMOTION_STYLES.find(item => item.id === style)?.capsuleScale ?? 1);
     if (nextHeight > this.effectiveHeight && !this.hasHeadroom(this.position, nextHeight, this.worldMeshes)) {
       this.toast('头顶空间不足，请先离开低矮通道再起身', true);
@@ -459,20 +464,26 @@ export class CharacterController {
     const manualInputCheck = this.joystick.length() > 0.08;
     if (this.sitting && manualInputCheck) this.standUp();
     if (this.sitting && !this.manipulating) {
+      this.restoreHeadOverlay();
+      this.restoreSeatedPosture();
       this.poseRestorer?.();
       this.armSpread?.restore();
       this.procedural?.restoreFootIK();
       this.setMotionState('idle');
+      this.mixer?.update(delta);
       if (!this.previewAction && !this.currentAction) {
         this.procedural?.update(delta, 'walk', false, true, 0, false);
       }
       this.applySeatedPosture();
       this.poseApplier?.(name => this.getBone(name), this.poseBasis, false);
       this.armSpread?.apply();
+      this.applyHeadNodOverlay();
       this.vrm?.update(delta);
       this.syncCapsuleDebug();
       return;
     }
+    this.restoreHeadOverlay();
+    this.restoreSeatedPosture();
     this.wasGroundedBeforeUpdate = this.grounded;
     const preFallVelocityY = this.velocityY;
     const speed = Math.max(0, this.config.character.moveSpeedMetersPerSecond)
@@ -560,13 +571,40 @@ export class CharacterController {
     }
     this.poseApplier?.(name => this.getBone(name), this.poseBasis, moving);
     this.armSpread?.apply();
-    if (this.headNodAngle !== 0) {
-      const head = this.getBone('head');
-      if (head) head.rotation.x += this.headNodAngle;
-    }
+    this.applyHeadNodOverlay();
     this.vrm?.update(delta);
     this.emitMotionEvents(moving, supported, speed, preFallVelocityY);
     this.syncCapsuleDebug();
+  }
+
+  private restoreHeadOverlay(): void {
+    if (!this.headOverlaySaved) return;
+    this.headOverlaySaved.bone.quaternion.copy(this.headOverlaySaved.quat);
+    this.headOverlaySaved = null;
+  }
+
+  private applyHeadNodOverlay(extraYaw = 0, extraPitch = 0, extraRoll = 0): void {
+    const pitch = this.headNodAngle + extraPitch;
+    if (Math.abs(pitch) < 0.0005 && Math.abs(extraYaw) < 0.0005 && Math.abs(extraRoll) < 0.0005) return;
+    const head = this.getBone('head');
+    if (!head) return;
+    if (!this.headOverlaySaved) {
+      this.headOverlaySaved = { bone: head, quat: head.quaternion.clone() };
+    }
+    const basis = this.poseBasis;
+    const inv = basis.clone().invert();
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, extraYaw, extraRoll, 'YXZ'));
+    q.premultiply(basis).multiply(inv);
+    head.quaternion.premultiply(q);
+  }
+
+  private restoreSeatedPosture(): void {
+    if (!this.seatedSaved.size) return;
+    for (const [node, snap] of this.seatedSaved) {
+      node.quaternion.copy(snap.quat);
+      if (snap.pos) node.position.copy(snap.pos);
+    }
+    this.seatedSaved.clear();
   }
 
   private applySeatedPosture(): void {
@@ -575,23 +613,33 @@ export class CharacterController {
     const rThigh = this.getBone('rightUpperLeg');
     const lKnee = this.getBone('leftLowerLeg');
     const rKnee = this.getBone('rightLowerLeg');
-    const lArm = this.getBone('leftUpperArm');
-    const rArm = this.getBone('rightUpperArm');
+    const lFoot = this.getBone('leftFoot');
+    const rFoot = this.getBone('rightFoot');
+    const spine = this.getBone('spine');
     const basis = this.poseBasis;
     const inv = basis.clone().invert();
-    const rot = (node: THREE.Object3D | null, x: number, y = 0, z = 0) => {
+    const save = (node: THREE.Object3D | null, withPos = false) => {
+      if (!node || this.seatedSaved.has(node)) return;
+      this.seatedSaved.set(node, { quat: node.quaternion.clone(), pos: withPos ? node.position.clone() : undefined });
+    };
+    const setDelta = (node: THREE.Object3D | null, x: number, y = 0, z = 0) => {
       if (!node) return;
+      save(node);
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
       q.premultiply(basis).multiply(inv);
-      node.quaternion.multiply(q);
+      node.quaternion.premultiply(q);
     };
-    if (hips) hips.position.y -= 0.38;
-    rot(lThigh, -1.42, 0.08, 0.05);
-    rot(rThigh, -1.42, -0.08, -0.05);
-    rot(lKnee, 1.48);
-    rot(rKnee, 1.48);
-    rot(lArm, -0.32, 0, -0.18);
-    rot(rArm, -0.32, 0, 0.18);
+    if (hips) {
+      save(hips, true);
+      hips.position.y -= 0.36;
+    }
+    setDelta(spine, -0.06);
+    setDelta(lThigh, -1.38, 0.08, 0.04);
+    setDelta(rThigh, -1.38, -0.08, -0.04);
+    setDelta(lKnee, 1.42);
+    setDelta(rKnee, 1.42);
+    setDelta(lFoot, -0.08);
+    setDelta(rFoot, -0.08);
   }
 
   private emitMotionEvents(moving: boolean, supported: boolean, speed: number, preFallVelocityY: number): void {
@@ -675,14 +723,14 @@ export class CharacterController {
         this.vrm.lookAt.lookAt(options.lookTarget);
       }
     }
-    // 5. Webcam head rotation override
+    // 5. Webcam head rotation override (cleanly restored next frame via headOverlaySaved)
     if (options.headOverride) {
-      const head = this.getBone('head');
-      if (head) {
-        head.rotation.y += THREE.MathUtils.clamp(options.headOverride.yaw, -0.65, 0.65);
-        head.rotation.x += THREE.MathUtils.clamp(options.headOverride.pitch, -0.45, 0.45);
-        head.rotation.z += THREE.MathUtils.clamp(options.headOverride.roll, -0.35, 0.35);
-      }
+      this.applyHeadNodOverlay(
+        THREE.MathUtils.clamp(options.headOverride.yaw, -0.65, 0.65),
+        THREE.MathUtils.clamp(options.headOverride.pitch, -0.45, 0.45),
+        THREE.MathUtils.clamp(options.headOverride.roll, -0.35, 0.35),
+      );
+      this.vrm?.humanoid.update();
     }
     // 6. VRM SpringBone wind force
     const springManager = this.vrm?.springBoneManager;

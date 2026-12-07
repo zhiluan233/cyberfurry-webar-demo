@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#07130f" />
     <title>FurryAR SE</title>
-    <script type="module" crossorigin src="/assets/app/index-BBCRxyQI.js"></script>
+    <script type="module" crossorigin src="/assets/app/index-BjTuTkmz.js"></script>
     <link rel="stylesheet" crossorigin href="/assets/app/index-0pgyGrF6.css">
   </head>
   <body>
@@ -76,8 +76,10 @@
             </div>
             <label class="control-label" for="height-scale">身高比例 <output id="height-scale-value">1.00×</output></label>
             <input class="preview-range" id="height-scale" type="range" min="0.45" max="2.10" step="0.05" value="1.00" disabled />
-            <label class="control-label" for="personality-mode">自主性格（电子养毛毛）</label>
+            <label class="control-label" for="personality-mode">自主性格（14 种赛博养宠）</label>
             <select id="personality-mode" disabled></select>
+            <label class="check-row"><input id="auto-assign-personality" type="checkbox" checked /> 导入角色时自动分配性格</label>
+            <label class="check-row"><input id="personality-link-props" type="checkbox" checked /> 切换性格时联动穿戴专属道具</label>
             <label class="control-label" for="interact-mode">特色互动指令</label>
             <select id="interact-mode" disabled>
               <option value="normal">常规（按行为/性格运行）</option>
@@ -131,19 +133,40 @@
             <input class="preview-range" id="arm-spread" type="range" min="0" max="40" step="1" value="0" />
             <label class="control-label" for="simulation-speed">演示播放速度</label>
             <select id="simulation-speed"><option value="1">正常速度</option><option value="0.5">半速 · 0.5×</option><option value="0.25">慢放 · 0.25×</option></select>
-            <label class="check-row"><input id="gizmo-enabled" type="checkbox" /> Gizmo 移动角色</label>
+            <label class="check-row"><input id="gizmo-enabled" type="checkbox" /> Gizmo 移动选中项（角色/球/地图元素）</label>
+            <label class="check-row"><input id="map-gizmo-pick" type="checkbox" checked /> 允许点击球与地图元素出现 Gizmo</label>
             <label class="check-row"><input id="gizmo-snap" type="checkbox" /> 吸附到 0.25 m 网格</label>
+            <div id="gizmo-target-label" class="preview-status">Gizmo 目标：当前角色</div>
             <div id="character-position" class="preview-status">尚未载入角色</div>
             <button id="undo-transform" class="wide" type="button" disabled>撤销上次拖动</button>
           </div>
           <div id="task-status" class="preview-status" role="status"></div>
-          <p id="status-copy">双击地面设目标 · 点击角色脑袋可摸头 · 戳身体有惊喜反应。</p>
+          <p id="status-copy">点击角色切换/摸头/戳一戳 · 点击球或地图物品可用 Gizmo 拖移 · 双击地面走过去。</p>
         </div>
 
         <!-- TAB 2: WARDROBE (PROPS & POSE EDITOR) -->
         <div class="tab-pane non-ar-only" data-pane="wardrobe">
           <div class="section-label">轻量几何小道具（点击穿戴/卸下）</div>
           <div id="prop-grid" class="chip-grid"></div>
+          <div class="section-label">小道具微调（适配不同体型/爪子）</div>
+          <label class="control-label" for="prop-adjust-target">选择要微调的道具</label>
+          <select id="prop-adjust-target"></select>
+          <label class="control-label" for="prop-off-x">左右 X <output id="prop-off-x-val">0.00 m</output></label>
+          <input class="preview-range" id="prop-off-x" type="range" min="-0.30" max="0.30" step="0.01" value="0" />
+          <label class="control-label" for="prop-off-y">上下 Y <output id="prop-off-y-val">0.00 m</output></label>
+          <input class="preview-range" id="prop-off-y" type="range" min="-0.30" max="0.30" step="0.01" value="0" />
+          <label class="control-label" for="prop-off-z">前后 Z <output id="prop-off-z-val">0.00 m</output></label>
+          <input class="preview-range" id="prop-off-z" type="range" min="-0.30" max="0.30" step="0.01" value="0" />
+          <label class="control-label" for="prop-rot-x">俯仰旋转 <output id="prop-rot-x-val">0°</output></label>
+          <input class="preview-range" id="prop-rot-x" type="range" min="-180" max="180" step="5" value="0" />
+          <label class="control-label" for="prop-rot-y">偏航旋转 <output id="prop-rot-y-val">0°</output></label>
+          <input class="preview-range" id="prop-rot-y" type="range" min="-180" max="180" step="5" value="0" />
+          <label class="control-label" for="prop-rot-z">翻滚旋转 <output id="prop-rot-z-val">0°</output></label>
+          <input class="preview-range" id="prop-rot-z" type="range" min="-180" max="180" step="5" value="0" />
+          <label class="control-label" for="prop-scale">道具缩放 <output id="prop-scale-val">1.00×</output></label>
+          <input class="preview-range" id="prop-scale" type="range" min="0.40" max="2.20" step="0.05" value="1" />
+          <button id="prop-reset-offset" class="wide" type="button" style="margin-top:6px;">重置该道具偏移</button>
+
           <div class="section-label">自定义 .glb 骨骼挂件</div>
           <input id="custom-prop-input" type="file" accept=".glb,.gltf" hidden />
           <label class="control-label" for="custom-prop-bone">挂载位置</label>
@@ -176,12 +199,15 @@
           </div>
         </div>
 
-        <!-- TAB 3: SANDBOX (ATMOSPHERE, WIND, BUILDER, TOYS, AUDIO) -->
+        <!-- TAB 3: SANDBOX (MAPS, ATMOSPHERE, WIND, BUILDER, TOYS, AUDIO) -->
         <div class="tab-pane non-ar-only" data-pane="sandbox">
-          <div class="section-label">环境氛围与地图</div>
-          <label class="control-label" for="atmosphere-preset">昼夜 / 场景主题</label>
+          <div class="section-label">高品质地图与昼夜氛围</div>
+          <label class="control-label" for="map-select">选择地图场景</label>
+          <select id="map-select"></select>
+          <div id="map-description" class="preview-status"></div>
+          <label class="control-label" for="atmosphere-preset">昼夜 / 光照主题</label>
           <select id="atmosphere-preset">
-            <option value="day">晴朗午后 · 运动实验公园</option>
+            <option value="day">晴朗午后 · 自然阳光</option>
             <option value="morning">清晨薄雾 · 温柔晨光</option>
             <option value="sunset">橘色日落 · 黄昏余晖</option>
             <option value="night">星夜萤火 · 路灯夜景</option>
@@ -191,9 +217,9 @@
           <input id="custom-map-input" type="file" accept=".glb,.gltf" hidden />
           <div class="preview-controls">
             <button id="load-custom-map" type="button">导入 .glb 地图</button>
-            <button id="clear-custom-map" type="button" disabled>恢复公园</button>
+            <button id="clear-custom-map" type="button" disabled>恢复预设图</button>
           </div>
-          <div id="custom-map-status" class="preview-status">当前：精细化运动实验公园</div>
+          <div id="custom-map-status" class="preview-status">当前：运动实验公园</div>
 
           <div class="section-label">微风与物理摇摆（VRM SpringBone）</div>
           <label class="control-label" for="wind-mode">风场模式</label>
@@ -207,14 +233,14 @@
           <input class="preview-range" id="wind-strength" type="range" min="0" max="2.5" step="0.05" value="0.45" />
           <label class="control-label" for="wind-dir">风向角度 <output id="wind-dir-val">35°</output></label>
           <input class="preview-range" id="wind-dir" type="range" min="0" max="360" step="5" value="35" />
-          <label class="check-row"><input id="park-fan-toggle" type="checkbox" /> 放置广场小电风扇（定向吹耳/吹尾巴）</label>
+          <label class="check-row"><input id="park-fan-toggle" type="checkbox" /> 放置广场小电风扇（定向吹耳/吹尾巴，可点选拖动）</label>
 
-          <div class="section-label">公园互动玩具</div>
+          <div class="section-label">互动玩具</div>
           <div class="preview-controls">
             <button id="laser-toggle" type="button">逗猫激光笔 (L)</button>
             <button id="reset-balls" type="button">重置沙滩球</button>
           </div>
-          <div class="preview-status">广场西侧新增弹性蹦床，踩上去即可起飞！</div>
+          <div class="preview-status">直接点击沙滩球、长椅、树木、招牌等地图元素即可出现 Gizmo 自由摆位！</div>
 
           <div class="section-label">沙盒障碍建造器（实时 A* 绕障）</div>
           <select id="builder-kind"></select>
@@ -249,24 +275,27 @@
           </div>
           <div id="dialogue-status" class="preview-status">未播放小剧场</div>
 
-          <div class="section-label">多角色路点导演脚本</div>
-          <div class="preview-status">把角色移到目标位，可附加一句台词后记录路点，支持多角色同步回放。</div>
-          <input id="cue-dialogue-input" class="text-input" type="text" placeholder="抵达该路点时的台词（可选）" maxlength="48" />
+          <div class="section-label">多角色导演剧本（含 6 套一键预设）</div>
+          <label class="control-label" for="director-preset">预设导演剧本</label>
+          <select id="director-preset"></select>
+          <div id="director-preset-sub" class="preview-status"></div>
+          <button id="director-play-preset" class="wide accent" type="button">一键播放预设剧本</button>
+          <input id="cue-dialogue-input" class="text-input" type="text" placeholder="自定义路点台词（可选）" maxlength="48" />
           <div class="preview-controls" style="margin-top:6px;">
             <button id="cue-add" type="button">+ 记录当前路点</button>
             <button id="cue-clear" type="button">清空剧本</button>
           </div>
           <div class="preview-controls" style="margin-top:6px;">
-            <button id="cue-play" class="accent" type="button">全员开拍</button>
+            <button id="cue-play" type="button">播放当前剧本</button>
             <button id="cue-stop" type="button">停止拍摄</button>
           </div>
           <div id="cue-list" class="cue-list"></div>
 
-          <div class="section-label">公园趣味小游戏</div>
-          <div class="chip-grid">
-            <button id="game-red-light" type="button">一二三木头人</button>
-            <button id="game-wacky-race" type="button">离谱运动会</button>
-            <button id="game-star-hunt" type="button">公园集星探索</button>
+          <div class="section-label">14 款趣味小游戏</div>
+          <select id="minigame-select"></select>
+          <div id="minigame-desc" class="preview-status"></div>
+          <div class="preview-controls">
+            <button id="game-start" class="accent" type="button">开始小游戏</button>
             <button id="game-stop" type="button">结束小游戏</button>
           </div>
           <div id="minigame-status" class="preview-status">未开启小游戏</div>

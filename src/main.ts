@@ -7,23 +7,31 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BEHAVIORS } from './behaviors';
 import { LOCOMOTION_STYLES, type LocomotionStyle } from './locomotion';
 import type { NavigationMode } from './navigation';
-import { createNatureScene } from './nature-scene';
+import { createNatureScene, type BenchSpot, type MovableItem, type SurfaceType } from './nature-scene';
+import { createThemedMap, MAP_LIST, type MapId, type ThemedMapResult } from './themed-maps';
 import type { MovementMode } from './app-types';
 import { XREnvironment } from './xr-environment';
 import { endGizmoDrag } from './preview-controls';
 import { PreviewCamera } from './preview-camera';
 import { AtmosphereController, VISUAL_FILTERS, WindSystem, type AtmospherePreset, type VisualFilter, type WindMode } from './atmosphere';
 import { AudioMouthDriver, SoundEngine } from './audio-engine';
-import { AttachmentManager, CUSTOM_BONE_SLOTS, SIMPLE_PROPS } from './attachments';
+import { AttachmentManager, CUSTOM_BONE_SLOTS, SIMPLE_PROPS, type PropId } from './attachments';
 import { POSE_JOINTS, POSE_PRESETS, PoseController, type PoseJointName, type PosePresetId } from './pose-editor';
 import { BallToyManager, BUILDER_PIECES, LaserPointer, ParticlePool, SandboxBuilder, type BuilderPieceKind } from './sandbox-props';
-import { DIALOGUE_SCRIPTS, PERSONALITIES, PersonalityAndTheater, type PersonalityId } from './personality-dialogue';
-import { MiniGameManager, type MiniGameCallbacks } from './minigames';
-import { DirectorTimeline, PhotoStudioController, type CinematicMode } from './studio-director';
+import { DIALOGUE_SCRIPTS, PERSONALITIES, PersonalityAndTheater, pickAutoPersonality, type PersonalityId } from './personality-dialogue';
+import { MINI_GAMES, MiniGameManager, type MiniGameCallbacks, type MiniGameContext, type MiniGameId } from './minigames';
+import { DIRECTOR_PRESETS, DirectorTimeline, PhotoStudioController, type CinematicMode } from './studio-director';
 import { WebcamTracker } from './webcam-tracker';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 
 type InteractMode = 'normal' | 'follow-leader' | 'chase-ball' | 'chase-laser';
+
+type GizmoSelection =
+  | { kind: 'character' }
+  | { kind: 'builder'; id: string }
+  | { kind: 'ball'; id: string }
+  | { kind: 'fan' }
+  | { kind: 'map-item'; item: MovableItem };
 
 interface CharacterSlot {
   controller: CharacterController;
@@ -31,7 +39,6 @@ interface CharacterSlot {
   interactMode: InteractMode;
   autoGaitApplied: boolean;
   prevY: number;
-  trampolineCooldown: number;
   isDemo: boolean;
 }
 
@@ -124,10 +131,13 @@ async function bootstrap(): Promise<void> {
   sunlight.castShadow = true;
   scene.add(sunlight);
 
-  // Core world & new non-AR sandbox subsystems
+  // Maps: classic park + 4 lazy-loaded high-quality themed maps
   const nature = createNatureScene();
   scene.add(nature.group);
   nature.group.updateMatrixWorld(true);
+  const themedMaps = new Map<Exclude<MapId, 'park'>, ThemedMapResult>();
+  let activeMapId: MapId = 'park';
+
   const atmosphere = new AtmosphereController(scene, hemisphere, sunlight);
   const wind = new WindSystem(scene);
   const sound = new SoundEngine();
@@ -144,12 +154,96 @@ async function bootstrap(): Promise<void> {
   const webcam = new WebcamTracker();
   const xrEnvironment = new XREnvironment(scene, config);
 
+  // Subtle selection indicator ring beneath active character
+  const selectionRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.36, 0.44, 32),
+    new THREE.MeshBasicMaterial({ color: 0x75f7b8, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+  );
+  selectionRing.rotation.x = -Math.PI / 2;
+  selectionRing.visible = false;
+  scene.add(selectionRing);
+
   // Multi-character roster
   const slots: CharacterSlot[] = [];
   let activeSlotIndex = 0;
   let devRigFactory: (() => { scene: THREE.Group; getBone: (name: VRMHumanBoneName) => THREE.Object3D | null }) | null = null;
   let cachedNonARColliders: THREE.Mesh[] = [];
   let collidersDirty = true;
+
+  function activeThemedMap(): ThemedMapResult | null {
+    return activeMapId === 'park' ? null : themedMaps.get(activeMapId) ?? null;
+  }
+
+  function currentBenches(): readonly BenchSpot[] {
+    if (atmosphere.isStudio || atmosphere.hasCustomMap) return [];
+    return activeThemedMap()?.benches ?? nature.benches;
+  }
+
+  function currentMovables(): Map<string, MovableItem> {
+    if (atmosphere.isStudio || atmosphere.hasCustomMap) return new Map();
+    return activeThemedMap()?.movables ?? nature.movables;
+  }
+
+  function currentSurfaceType(pos: THREE.Vector3): SurfaceType {
+    if (atmosphere.isStudio || atmosphere.hasCustomMap) return 'stone';
+    return activeThemedMap()?.getSurfaceType(pos) ?? nature.getSurfaceType(pos);
+  }
+
+  function syncMapVisibility(): void {
+    const presenting = renderer.xr.isPresenting;
+    const hideMaps = presenting || atmosphere.isStudio || atmosphere.hasCustomMap;
+    nature.group.visible = !hideMaps && activeMapId === 'park';
+    for (const [id, map] of themedMaps) {
+      map.group.visible = !hideMaps && activeMapId === id;
+    }
+    markCollidersDirty();
+  }
+
+  function switchMap(id: MapId): void {
+    if (id !== 'park' && !themedMaps.has(id)) {
+      const built = createThemedMap(id);
+      scene.add(built.group);
+      themedMaps.set(id, built);
+    }
+    activeMapId = id;
+    if (atmosphere.hasCustomMap) {
+      atmosphere.clearCustomMap();
+      element<HTMLButtonElement>('clear-custom-map').disabled = true;
+    }
+    const themed = activeThemedMap();
+    const suggested = themed ? themed.suggestedAtmosphere : 'day';
+    const atmosSelect = element<HTMLSelectElement>('atmosphere-preset');
+    atmosSelect.value = suggested;
+    atmosphere.applyPreset(suggested, renderer.xr.isPresenting);
+    sound.setAmbience(sound.ambienceEnabled, atmosphere.isNight);
+    syncMapVisibility();
+    // Place characters cleanly on open ground of the new map
+    slots.forEach((s, i) => {
+      if (!s.controller.loaded) return;
+      const a = (i / Math.max(1, slots.length)) * Math.PI * 2;
+      const r = slots.length > 1 ? 1.5 : 0;
+      s.controller.place(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r + 1.2));
+    });
+    // Re-frame camera cleanly onto the map's scenic centerpiece
+    if (!previewCamera.firstPerson) {
+      camera.position.set(0, 3.2, 9.2);
+      const lookAtPt = new THREE.Vector3(0, 1.1, -1.2);
+      orbit.target.copy(lookAtPt);
+      camera.lookAt(lookAtPt);
+      camera.rotation.reorder('YXZ');
+      yaw = camera.rotation.y;
+      pitch = camera.rotation.x;
+      previewCamera.rebaseFollow(activeChar().position);
+    }
+    const info = MAP_LIST.find(m => m.id === id);
+    element('map-description').textContent = info?.description ?? '';
+    element('custom-map-status').textContent = `当前：${info?.label ?? '运动实验公园'}`;
+    if (gizmoSelection.kind === 'map-item') {
+      gizmoSelection = { kind: 'character' };
+      updateGizmo();
+    }
+    toast(`已切换至高品质地图：${info?.label ?? id}`);
+  }
 
   function createSlot(initialName = '角色'): CharacterSlot {
     const controller = new CharacterController(scene, config, toast);
@@ -159,11 +253,11 @@ async function bootstrap(): Promise<void> {
     controller.poseApplier = (getBone, basis, moving) => pose.apply(getBone, basis, moving);
     controller.onFootstep = (_side, pos, style, speed) => {
       if (renderer.xr.isPresenting) return;
-      const surface = atmosphere.isStudio || atmosphere.hasCustomMap ? 'stone' : nature.getSurfaceType(pos);
+      const surface = currentSurfaceType(pos);
       const intensity = style === 'sneak' || style === 'tiptoe' ? 0.35 : Math.min(1, 0.45 + speed * 0.25);
       sound.playFootstep(surface, intensity);
       if (surface === 'water') particles.emitSplash(pos);
-      else if (speed > 1.45 || style === 'skate' || style === 'hop') particles.emitDust(pos);
+      else if (speed > 1.45 || style === 'skate' || style === 'hop' || style === 'skip') particles.emitDust(pos);
     };
     controller.onLand = (pos, impact) => {
       if (renderer.xr.isPresenting) return;
@@ -176,7 +270,6 @@ async function bootstrap(): Promise<void> {
       interactMode: 'normal',
       autoGaitApplied: false,
       prevY: 0,
-      trampolineCooldown: 0,
       isDemo: false,
     };
     slots.push(slot);
@@ -202,12 +295,28 @@ async function bootstrap(): Promise<void> {
       ? atmosphere.customMapColliders
       : atmosphere.isStudio
         ? atmosphere.studioColliders
-        : nature.colliders;
+        : activeThemedMap()?.colliders ?? nature.colliders;
     cachedNonARColliders = [...base, ...builder.colliders];
     return cachedNonARColliders;
   }
 
-  // Initial primary slot
+  function applyPersonalityWithProps(slot: CharacterSlot, pid: PersonalityId): void {
+    const spec = theater.setPersonality(slot.controller, pid);
+    if (pid !== 'none') {
+      slot.interactMode = 'normal';
+      if (element<HTMLInputElement>('personality-link-props').checked) {
+        attachments.setLoadout(slot.controller, spec.linkedProps);
+      }
+    }
+  }
+
+  function maybeAutoAssignPersonality(slot: CharacterSlot): void {
+    if (!element<HTMLInputElement>('auto-assign-personality').checked) return;
+    const existing = slots.filter(s => s !== slot).map(s => theater.getPersonality(s.controller.id));
+    const chosen = pickAutoPersonality(existing);
+    applyPersonalityWithProps(slot, chosen);
+  }
+
   createSlot('角色 1');
   let displayedExpressions: CharacterController['expressions'] | undefined;
 
@@ -238,7 +347,7 @@ async function bootstrap(): Promise<void> {
     activeSlot().controller.displayName = '关节测试 1';
     activeSlot().isDemo = true;
     activeSlot().controller.place(new THREE.Vector3());
-    statusCopy.textContent = '开发用关节测试角色 · 可导入多个 VRM 一起玩！';
+    statusCopy.textContent = '开发用关节测试角色 · 可导入多个 VRM、切换 5 套高品质地图！';
   }
 
   const gizmo = new TransformControls(camera, canvas);
@@ -246,9 +355,10 @@ async function bootstrap(): Promise<void> {
   gizmo.setSpace('world');
   gizmo.setSize(0.85);
   scene.add(gizmo.getHelper());
-  let gizmoTargetKind: 'character' | 'builder' = 'character';
+  let gizmoSelection: GizmoSelection = { kind: 'character' };
 
   const gizmoEnabled = element<HTMLInputElement>('gizmo-enabled');
+  const mapGizmoPick = element<HTMLInputElement>('map-gizmo-pick');
   const behaviorSelect = element<HTMLSelectElement>('behavior-mode');
   const styleSelect = element<HTMLSelectElement>('locomotion-style');
   const proceduralBounce = element<HTMLInputElement>('procedural-bounce');
@@ -279,7 +389,7 @@ async function bootstrap(): Promise<void> {
   orbit.enabled = false;
   orbit.enablePan = false;
   orbit.minDistance = 0.5;
-  orbit.maxDistance = 24;
+  orbit.maxDistance = 26;
   const headPosition = new THREE.Vector3();
   const simulationSpeed = element<HTMLSelectElement>('simulation-speed');
   previewCamera.rebaseFollow(activeChar().position);
@@ -309,12 +419,15 @@ async function bootstrap(): Promise<void> {
   let frameCounter = 0;
   let fpsAccumulator = 0;
 
-  // Scratch vectors to avoid per-frame allocations
+  // Reusable scratch objects (zero per-frame allocations)
   const scratchWind = new THREE.Vector3();
   const scratchLookTarget = new THREE.Vector3();
   const scratchProj = new THREE.Vector3();
   const scratchHead = new THREE.Vector3();
   const scratchPointerNdc = new THREE.Vector2();
+  const scratchSphere = new THREE.Sphere();
+  const scratchBox = new THREE.Box3();
+  const scratchHitPt = new THREE.Vector3();
   const clickRaycaster = new THREE.Raycaster();
   const bubbleDomMap = new Map<string, HTMLDivElement>();
   let laserHeldKey = false;
@@ -327,6 +440,21 @@ async function bootstrap(): Promise<void> {
     onCelebrate: pos => { sound.playStarCollect(); particles.emitSparkles(pos, 16); },
   };
 
+  function getMiniGameContext(): MiniGameContext {
+    return {
+      characters: allChars(),
+      activeCharacter: activeChar(),
+      camera: renderer.xr.isPresenting ? renderer.xr.getCamera() : camera,
+      benches: currentBenches(),
+      getBallPositions: () => balls.balls.map(b => b.mesh.position),
+      resetBalls: () => balls.resetBalls(),
+      applyPose: (charId, poseId) => {
+        const s = slots.find(item => item.controller.id === charId);
+        if (s) s.pose.applyPreset(poseId);
+      },
+    };
+  }
+
   updateCameraRotation();
   await detectARSupport();
   setupTabs();
@@ -337,7 +465,6 @@ async function bootstrap(): Promise<void> {
   setupNonARSandboxInterface();
   syncAllUI();
 
-  // Unlock Web Audio on first user interaction
   const unlockOnce = () => {
     sound.unlock();
     removeEventListener('pointerdown', unlockOnce);
@@ -373,22 +500,35 @@ async function bootstrap(): Promise<void> {
       const ambientWind = wind.getEffectiveAmbientStrength(elapsedTime);
       if (nature.group.visible) {
         nature.updateEnvironment(elapsedTime, delta, ambientWind, wind.directionRad, atmosphere.isNight);
+      } else {
+        activeThemedMap()?.update(elapsedTime, delta, ambientWind, atmosphere.isNight);
       }
       sound.updateAmbience(delta, atmosphere.isNight, ambientWind);
       audioMouth.update(delta);
       webcam.update(delta);
       particles.update(delta);
 
+      // Photo Mode unique per-personality lens reactions
+      theater.updatePhotoModeReactions(
+        studio.photoMode,
+        delta,
+        allChars(),
+        camera,
+        charId => slots.find(s => s.controller.id === charId)?.pose.state.preset ?? 'none',
+        (charId, preset) => {
+          const s = slots.find(item => item.controller.id === charId);
+          if (s) s.pose.applyPreset(preset);
+        },
+      );
+
       if (simulationDelta > 0) {
-        // Update interactive balls
         balls.update(
           simulationDelta,
           slots.filter(s => s.controller.loaded).map(s => ({ position: s.controller.position, radius: s.controller.capsuleRadius })),
           pos => { sound.playKick(); particles.emitDust(pos); },
         );
 
-        // Update minigames & director timeline & personality theater
-        minigames.update(simulationDelta, elapsedTime, allChars(), activeCamera, miniGameCallbacks);
+        minigames.update(simulationDelta, elapsedTime, getMiniGameContext(), miniGameCallbacks);
         director.update(
           simulationDelta,
           (charId, poseId) => {
@@ -405,9 +545,9 @@ async function bootstrap(): Promise<void> {
           simulationDelta,
           allChars(),
           camera.position,
-          nature.benches,
-          nature.trampolines,
+          currentBenches(),
           pos => balls.getNearestBall(pos),
+          activeMapId === 'park' && nature.group.visible,
           (speaker) => {
             sound.playSpeechBlip(speaker.id === current.id ? 1.08 : 0.92);
             element('dialogue-status').textContent = theater.dialogueStatus;
@@ -419,7 +559,7 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    // Update each character
+    // Update characters
     const chars = allChars();
     if (simulationDelta > 0) {
       const worldObj = { meshes: worldMeshes };
@@ -429,12 +569,12 @@ async function bootstrap(): Promise<void> {
         if (!char.loaded) continue;
         if (presenting && i !== activeSlotIndex) continue;
 
-        if (!presenting && minigames.active === 'none' && !director.playing && theater.getPersonality(char.id) === 'none') {
+        if (!presenting && !studio.photoMode && minigames.active === 'none' && !director.playing && theater.getPersonality(char.id) === 'none') {
           applyInteractMode(slot, i);
         }
 
-        // Smart terrain auto-gait in park
-        if (!presenting && smartAutoGait.checked && nature.group.visible && !stationRunning && minigames.active === 'none' && !director.playing && !char.sitting) {
+        // Smart terrain auto-gait in classic park
+        if (!presenting && smartAutoGait.checked && nature.group.visible && !stationRunning && minigames.active === 'none' && !director.playing && !char.sitting && !studio.photoMode) {
           const suggested = nature.getSuggestedGait(char.position, slot.prevY);
           if (suggested) {
             if (char.locomotionStyle !== suggested) {
@@ -443,39 +583,19 @@ async function bootstrap(): Promise<void> {
               if (i === activeSlotIndex) { styleSelect.value = char.locomotionStyle; updateStyleDescription(); }
             }
           } else if (slot.autoGaitApplied) {
-            char.setLocomotion('walk');
+            const p = theater.getPersonality(char.id);
+            char.setLocomotion(p !== 'none' ? theater.getSpec(p).defaultGait : 'walk');
             slot.autoGaitApplied = false;
             if (i === activeSlotIndex) { styleSelect.value = char.locomotionStyle; updateStyleDescription(); }
           }
         }
 
-        // Beat-driven dance when music is playing
-        if (!presenting && audioMouth.musicActive && !audioMouth.musicPaused && audioMouth.beatDanceEnabled && char.locomotionStyle === 'dance') {
-          // Gently keep active dancer moving in place or rhythmic step
-        }
-
         slot.prevY = char.position.y;
         const cursorForChar = i === activeSlotIndex && xrEnvironment.cursor.valid ? xrEnvironment.cursor.position : null;
         char.update(simulationDelta, activeCamera, cursorForChar, worldObj, presenting ? undefined : previewCamera.observerPosition);
-
-        // Trampoline bounce check
-        slot.trampolineCooldown = Math.max(0, slot.trampolineCooldown - simulationDelta);
-        if (!presenting && nature.group.visible && slot.trampolineCooldown <= 0 && char.grounded && !char.manipulating && !char.sitting) {
-          for (const tramp of nature.trampolines) {
-            const d = Math.hypot(char.position.x - tramp.position.x, char.position.z - tramp.position.z);
-            if (d < tramp.radius && char.position.y < 0.55) {
-              char.launch(tramp.bounceVelocity);
-              slot.trampolineCooldown = 0.55;
-              sound.playTrampoline();
-              particles.emitSparkles(char.position, 7);
-              theater.pushBubble(char.id, '起飞咯！✨', 1.6, false);
-              break;
-            }
-          }
-        }
       }
 
-      // Lightweight multi-character soft separation to prevent overlapping/clipping
+      // Soft horizontal separation between characters
       if (!presenting && slots.length > 1) {
         for (let a = 0; a < slots.length; a += 1) {
           const ca = slots[a].controller;
@@ -502,7 +622,7 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    // Visual life (auto-blink, VRM LookAt, SpringBone wind, audio lip-sync, webcam face)
+    // Visual life: auto-blink, VRM LookAt, SpringBone wind, lip-sync, webcam
     for (let i = 0; i < slots.length; i += 1) {
       const char = slots[i].controller;
       if (!char.loaded) continue;
@@ -510,13 +630,14 @@ async function bootstrap(): Promise<void> {
 
       let lookTarget: THREE.Vector3 | null = null;
       if (!presenting) {
-        if (laser.active) {
+        if (studio.photoMode) {
+          lookTarget = camera.position;
+        } else if (laser.active) {
           lookTarget = laser.position;
         } else if (theater.currentSpeakerId && theater.currentSpeakerId !== char.id) {
           const speaker = chars.find(c => c.id === theater.currentSpeakerId);
           if (speaker) lookTarget = speaker.getHeadWorldPosition(scratchLookTarget);
         } else {
-          // Look gently at nearby friend or camera
           const nearbyFriend = chars.find(c => c.loaded && c.id !== char.id && c.position.distanceToSquared(char.position) < 9);
           lookTarget = nearbyFriend ? nearbyFriend.getHeadWorldPosition(scratchLookTarget) : camera.position;
         }
@@ -543,6 +664,14 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    // Selection ring indicator under active character
+    selectionRing.visible = !presenting && !studio.photoMode && current.loaded && slots.length > 1;
+    if (selectionRing.visible) {
+      selectionRing.position.set(current.position.x, current.position.y + 0.03, current.position.z);
+      const pulse = 1 + Math.sin(elapsedTime * 3.5) * 0.06;
+      selectionRing.scale.setScalar(current.heightScale * pulse);
+    }
+
     updateTour(simulationDelta);
     if (!presenting && previewCamera.firstPerson) updateFirstPersonCamera();
     if (!presenting && followCamera.checked && !previewCamera.firstPerson && studio.cinematicMode === 'off' && current.loaded) {
@@ -561,7 +690,7 @@ async function bootstrap(): Promise<void> {
       pathRefresh = 0;
       pathLine.geometry.dispose();
       pathLine.geometry = new THREE.BufferGeometry().setFromPoints([current.position, ...current.navigator.path].map(p => p.clone().add(new THREE.Vector3(0, 0.045, 0))));
-      pathLine.visible = !presenting && current.navigator.path.length > 0 && current.navigationMode === 'pathfinding';
+      pathLine.visible = !presenting && !studio.photoMode && current.navigator.path.length > 0 && current.navigationMode === 'pathfinding';
     }
 
     renderer.render(scene, camera);
@@ -672,6 +801,7 @@ async function bootstrap(): Promise<void> {
     updateMaterialStatus();
     updateGizmo();
     syncPropButtons();
+    syncPropOffsetUI();
     syncPoseControls();
     const s = activeSlot();
     const c = s.controller;
@@ -695,7 +825,9 @@ async function bootstrap(): Promise<void> {
       btn.type = 'button';
       btn.className = 'roster-item' + (idx === activeSlotIndex ? ' active' : '');
       const nameSpan = document.createElement('span');
-      nameSpan.textContent = `${idx + 1}. ${slot.controller.displayName}`;
+      const pid = theater.getPersonality(slot.controller.id);
+      const badge = pid !== 'none' ? ` · ${theater.getSpec(pid).label.split(' ')[0]}` : '';
+      nameSpan.textContent = `${idx + 1}. ${slot.controller.displayName}${badge}`;
       const meta = document.createElement('small');
       meta.textContent = slot.controller.loaded ? `${slot.controller.heightScale.toFixed(1)}×` : '未载入';
       btn.append(nameSpan, meta);
@@ -706,15 +838,47 @@ async function bootstrap(): Promise<void> {
     element<HTMLButtonElement>('remove-character').disabled = slots.length <= 1;
   }
 
-  function selectCharacterIndex(index: number): void {
+  function selectCharacterIndex(index: number, attachGizmoIfEnabled = true): void {
     if (index < 0 || index >= slots.length) return;
     finishInteraction();
     if (previewCamera.firstPerson) setFirstPerson(false);
     activeSlotIndex = index;
     displayedExpressions = undefined;
+    if (attachGizmoIfEnabled) gizmoSelection = { kind: 'character' };
     previewCamera.rebaseFollow(activeChar().position);
     syncAllUI();
-    toast(`已切换焦点角色：${activeChar().displayName}`);
+    toast(`已选中角色：${activeChar().displayName}`);
+  }
+
+  /**
+   * Analytic world-space capsule/head-sphere picking.
+   * Works 100% reliably on posed VRM SkinnedMeshes and Demo rigs regardless of skinning bounds!
+   */
+  function pickCharacterFromRay(ray: THREE.Ray): { index: number; part: 'head' | 'body'; dist: number } | null {
+    let best: { index: number; part: 'head' | 'body'; dist: number } | null = null;
+    for (let i = 0; i < slots.length; i += 1) {
+      const c = slots[i].controller;
+      if (!c.loaded || !c.root.visible) continue;
+      // 1. Head sphere check (generous radius for joyful headpats!)
+      c.getHeadWorldPosition(scratchHead);
+      scratchSphere.set(scratchHead, Math.max(0.24, 0.24 * c.heightScale));
+      const headHit = ray.intersectSphere(scratchSphere, scratchHitPt);
+      if (headHit) {
+        const dist = ray.origin.distanceTo(headHit);
+        if (!best || dist < best.dist) best = { index: i, part: 'head', dist };
+        continue;
+      }
+      // 2. Body bounding box check
+      const r = Math.max(0.32, c.capsuleRadius * 1.55);
+      scratchBox.min.set(c.position.x - r, c.position.y, c.position.z - r);
+      scratchBox.max.set(c.position.x + r, c.position.y + c.effectiveHeight * 0.82, c.position.z + r);
+      const bodyHit = ray.intersectBox(scratchBox, scratchHitPt);
+      if (bodyHit) {
+        const dist = ray.origin.distanceTo(bodyHit);
+        if (!best || dist < best.dist) best = { index: i, part: 'body', dist };
+      }
+    }
+    return best;
   }
 
   function setupMovementInterface(): void {
@@ -752,19 +916,59 @@ async function bootstrap(): Promise<void> {
       setActiveMode('manual');
     });
     stationSelect.addEventListener('change', updateStationDescription);
-    element('start-station').addEventListener('click', () => { tour = false; startStation(); });
+    element('start-station').addEventListener('click', () => {
+      if (activeMapId !== 'park') switchMap('park');
+      tour = false;
+      startStation();
+    });
     element('tour-stations').addEventListener('click', () => {
+      if (activeMapId !== 'park') switchMap('park');
       tour = !tour;
       if (tour) startStation(); else { stationRunning = false; activeChar().setMode('manual', null); }
     });
-    gizmoEnabled.addEventListener('change', () => { gizmoTargetKind = 'character'; updateGizmo(); });
+    gizmoEnabled.addEventListener('change', () => {
+      if (gizmoEnabled.checked && gizmoSelection.kind !== 'character') {
+        updateGizmo();
+      } else {
+        gizmoSelection = { kind: 'character' };
+        updateGizmo();
+      }
+    });
     element<HTMLInputElement>('gizmo-snap').addEventListener('change', event => gizmo.setTranslationSnap((event.target as HTMLInputElement).checked ? 0.25 : null));
+
     gizmo.addEventListener('dragging-changed', event => {
       clearMovementInput();
       syncOrbitControls();
-      if (gizmoTargetKind === 'builder') {
+      if (gizmoSelection.kind === 'builder') {
         if (!event.value) {
           builder.selected?.group.updateMatrixWorld(true);
+          markCollidersDirty();
+        }
+        return;
+      }
+      if (gizmoSelection.kind === 'ball') {
+        balls.setBallPaused(gizmoSelection.id, Boolean(event.value));
+        return;
+      }
+      if (gizmoSelection.kind === 'fan') {
+        wind.fanGroup.updateMatrixWorld(true);
+        return;
+      }
+      if (gizmoSelection.kind === 'map-item') {
+        if (!event.value) {
+          gizmoSelection.item.object.updateMatrixWorld(true);
+          // Also sync bench seat coordinates if a bench was moved!
+          const benches = currentBenches();
+          for (const b of benches) {
+            let matched = false;
+            gizmoSelection.item.object.traverse(ch => { if (ch.userData.benchId === b.id) matched = true; });
+            if (matched) {
+              const p = gizmoSelection.item.object.position;
+              const y = gizmoSelection.item.object.rotation.y;
+              b.position.set(p.x + Math.sin(y) * 0.24, 0.5, p.z + Math.cos(y) * 0.24);
+              b.yaw = y;
+            }
+          }
           markCollidersDirty();
         }
         return;
@@ -778,6 +982,7 @@ async function bootstrap(): Promise<void> {
         element<HTMLButtonElement>('undo-transform').disabled = undoPosition === null;
       }
     });
+
     element<HTMLInputElement>('shade-compatibility').addEventListener('change', event => {
       activeChar().setShadeCompatibility((event.target as HTMLInputElement).checked); updateMaterialStatus();
     });
@@ -822,7 +1027,7 @@ async function bootstrap(): Promise<void> {
     }, true);
     canvas.addEventListener('pointerup', event => {
       if (renderer.xr.isPresenting || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
-      if (Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) < 6) {
+      if (Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) < 7) {
         handleSceneClick(event);
       }
     });
@@ -869,70 +1074,95 @@ async function bootstrap(): Promise<void> {
     scratchPointerNdc.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
     clickRaycaster.setFromCamera(scratchPointerNdc, camera);
 
-    // 1. Check click on characters (select / headpat / poke)
-    const charRoots: THREE.Object3D[] = [];
-    for (const s of slots) {
-      const v = s.controller.getVisualRoot();
-      if (v && s.controller.loaded && s.controller.root.visible) charRoots.push(v);
+    // 1. Reliable analytic character picking (Select / Headpat / Poke!)
+    const charHit = pickCharacterFromRay(clickRaycaster.ray);
+    if (charHit) {
+      const targetChar = slots[charHit.index].controller;
+      if (charHit.index !== activeSlotIndex || gizmoSelection.kind !== 'character') {
+        selectCharacterIndex(charHit.index, true);
+        if (gizmoEnabled.checked) updateGizmo();
+        return;
+      }
+      if (charHit.part === 'head') {
+        targetChar.triggerReaction('headpat', 1.8);
+        sound.playHeadpat();
+        particles.emitHearts(targetChar.getHeadWorldPosition(scratchHead));
+        const lines = ['嘿嘿~ 摸头好舒服！❤️', '耳朵都要被你撸平啦~ ✨', '再多摸两下嘛！', '好暖和，开心！'];
+        theater.pushBubble(targetChar.id, lines[Math.floor(Math.random() * lines.length)], 2.2, false);
+        toast(`摸了摸 ${targetChar.displayName} 的头 ❤️`);
+      } else {
+        targetChar.triggerReaction('poke', 1.5);
+        sound.playPoke();
+        const lines = ['哇呀！别突然戳我啦！', '痒痒的！不许戳！', '干嘛戳我，找我玩吗？'];
+        theater.pushBubble(targetChar.id, lines[Math.floor(Math.random() * lines.length)], 2.0, false);
+        toast(`戳了一下 ${targetChar.displayName}！`);
+      }
+      return;
     }
-    if (charRoots.length) {
-      const hit = clickRaycaster.intersectObjects(charRoots, true)[0];
-      if (hit) {
-        let obj: THREE.Object3D | null = hit.object;
-        let hitCharId: string | null = null;
-        while (obj) {
-          if (typeof obj.userData.characterId === 'string') { hitCharId = obj.userData.characterId; break; }
-          obj = obj.parent;
-        }
-        const idx = slots.findIndex(s => s.controller.id === hitCharId);
-        if (idx >= 0) {
-          const targetChar = slots[idx].controller;
-          if (idx !== activeSlotIndex) {
-            selectCharacterIndex(idx);
-            return;
-          }
-          // Headpat vs Poke
-          const headThreshold = targetChar.position.y + targetChar.effectiveHeight * 0.70;
-          if (hit.point.y >= headThreshold) {
-            targetChar.triggerReaction('headpat', 1.8);
-            sound.playHeadpat();
-            particles.emitHearts(targetChar.getHeadWorldPosition(scratchHead));
-            const lines = ['嘿嘿~ 摸头好舒服！', '耳朵都要被你撸平啦~ ❤️', '再多摸两下嘛！', '好暖和~ ✨'];
-            theater.pushBubble(targetChar.id, lines[Math.floor(Math.random() * lines.length)], 2.2, false);
-          } else {
-            targetChar.triggerReaction('poke', 1.5);
-            sound.playPoke();
-            const lines = ['哇呀！别突然戳我啦！', '痒痒的！不许戳！', '干嘛戳我，找我玩吗？'];
-            theater.pushBubble(targetChar.id, lines[Math.floor(Math.random() * lines.length)], 2.0, false);
-          }
-          return;
-        }
+
+    // 2. Click on Beach Ball -> select & show Gizmo!
+    if (balls.root.visible && mapGizmoPick.checked) {
+      const ballHit = clickRaycaster.intersectObjects(balls.root.children, false)[0];
+      const ballId = ballHit?.object.userData.ballId as string | undefined;
+      if (ballId) {
+        gizmoSelection = { kind: 'ball', id: ballId };
+        gizmoEnabled.checked = true;
+        updateGizmo();
+        toast(`已选中沙滩球 (${ballId})，可用 Gizmo 自由拖动！`);
+        return;
       }
     }
 
-    // 2. Check click on sandbox builder props
+    // 3. Click on Park Fan -> select & show Gizmo!
+    if (wind.fanEnabled && mapGizmoPick.checked) {
+      const fanHit = clickRaycaster.intersectObjects(wind.fanGroup.children, true)[0];
+      if (fanHit) {
+        gizmoSelection = { kind: 'fan' };
+        gizmoEnabled.checked = true;
+        updateGizmo();
+        toast('已选中广场小电风扇，可用 Gizmo 移动位置！');
+        return;
+      }
+    }
+
+    // 4. Click on Sandbox Builder Prop -> select & show Gizmo!
     if (builder.items.length) {
       const bHit = clickRaycaster.intersectObjects(builder.root.children, true)[0];
-      if (bHit) {
-        const sid = bHit.object.userData.sandboxId as string | undefined;
-        if (sid) {
-          builder.selectedId = sid;
-          toast(`已选中摆件 ${sid}，可旋转/拖动/删除`);
-          return;
-        }
+      const sid = bHit?.object.userData.sandboxId as string | undefined;
+      if (sid) {
+        builder.selectedId = sid;
+        gizmoSelection = { kind: 'builder', id: sid };
+        gizmoEnabled.checked = true;
+        updateGizmo();
+        toast(`已选中自建摆件 ${sid}，可用 Gizmo 拖动或旋转`);
+        return;
       }
     }
 
-    // 3. Check click on benches to sit
-    if (nature.group.visible && activeChar().loaded) {
-      const hit = clickRaycaster.intersectObjects(nature.colliders, false)[0];
-      const benchId = hit?.object.userData.benchId as string | undefined;
-      if (benchId) {
-        const b = nature.benches.find(item => item.id === benchId);
-        if (b) {
-          activeChar().sitAt(b.position, b.yaw);
-          theater.pushBubble(activeChar().id, '歇会儿吹吹风~ 😌', 2.2, false);
-          toast(`已坐到 ${b.label}（推动摇杆或方向键即可起身）`);
+    // 5. Click on ANY Map Element (bench, tree, planter, torii, neon sign, campfire, pillar, crystal...)
+    const mapRoot = activeThemedMap()?.group ?? nature.group;
+    if (mapRoot.visible) {
+      const mapHit = clickRaycaster.intersectObjects(mapRoot.children, true)[0];
+      if (mapHit) {
+        const movableId = mapHit.object.userData.movableId as string | undefined;
+        const benchId = mapHit.object.userData.benchId as string | undefined;
+        if (mapGizmoPick.checked && movableId) {
+          const item = currentMovables().get(movableId);
+          if (item) {
+            gizmoSelection = { kind: 'map-item', item };
+            gizmoEnabled.checked = true;
+            updateGizmo();
+            toast(`已选中地图元素【${item.label}】，可用 Gizmo 自由拖移！`);
+            return;
+          }
+        }
+        if (benchId && activeChar().loaded) {
+          const b = currentBenches().find(item => item.id === benchId);
+          if (b) {
+            activeChar().sitAt(b.position, b.yaw);
+            theater.pushBubble(activeChar().id, '歇会儿吹吹风~ 😌', 2.2, false);
+            toast(`已坐到 ${b.label}（推摇杆或方向键即可起身）`);
+          }
         }
       }
     }
@@ -949,14 +1179,15 @@ async function bootstrap(): Promise<void> {
       try {
         const slot = createSlot(file.name.replace(/\.(vrm|glb)$/i, ''));
         await slot.controller.loadFile(file);
-        const angle = (slots.length - 1) * 1.1;
-        const spawn = new THREE.Vector3(Math.cos(angle) * 1.6, 0, Math.sin(angle) * 1.6);
-        slot.controller.place(spawn);
+        const angle = (slots.length - 1) * 1.15;
+        slot.controller.place(new THREE.Vector3(Math.cos(angle) * 1.6, 0, Math.sin(angle) * 1.6));
         activeSlotIndex = slots.length - 1;
+        maybeAutoAssignPersonality(slot);
         syncAllUI();
-        toast(`已新增角色：${slot.controller.displayName}（当前共 ${slots.length} 位）`);
+        const pid = theater.getPersonality(slot.controller.id);
+        const pLabel = pid !== 'none' ? ` · 自动分配性格：${theater.getSpec(pid).label.split(' ')[0]}` : '';
+        toast(`已新增角色：${slot.controller.displayName}${pLabel}`);
       } catch (err) {
-        // Remove failed empty slot
         const failed = slots.pop();
         failed?.controller.dispose();
         toast(err instanceof Error ? err.message : '导入新角色失败', true);
@@ -983,9 +1214,15 @@ async function bootstrap(): Promise<void> {
         } else {
           throw new Error('当前角色无法克隆');
         }
-        const offset = new THREE.Vector3((Math.random() - 0.5) * 2.2, 0, (Math.random() - 0.5) * 2.2);
-        clone.controller.place(src.controller.position.clone().add(offset));
+        // Spawn clone neatly in clear central plaza space to avoid clipping into benches/walls
+        const angle = (slots.length - 1) * 1.35;
+        const dist = 1.35;
+        const spawn = Math.hypot(src.controller.position.x, src.controller.position.z) < 3.5
+          ? new THREE.Vector3(src.controller.position.x + Math.cos(angle) * dist, 0, src.controller.position.z + Math.sin(angle) * dist)
+          : new THREE.Vector3(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
+        clone.controller.place(spawn);
         activeSlotIndex = slots.length - 1;
+        maybeAutoAssignPersonality(clone);
         syncAllUI();
         toast(`已克隆角色：${clone.controller.displayName}`);
       } catch (err) {
@@ -1005,6 +1242,7 @@ async function bootstrap(): Promise<void> {
       theater.removeCharacter(removed.controller.id);
       removed.controller.dispose();
       activeSlotIndex = Math.max(0, activeSlotIndex - 1);
+      gizmoSelection = { kind: 'character' };
       displayedExpressions = undefined;
       syncAllUI();
       toast(`已移除角色 ${removed.controller.displayName}`);
@@ -1021,13 +1259,10 @@ async function bootstrap(): Promise<void> {
     personalitySelect.addEventListener('change', () => {
       const pid = personalitySelect.value as PersonalityId;
       const s = activeSlot();
-      if (pid !== 'none') {
-        s.interactMode = 'normal';
-        interactSelect.value = 'normal';
-      }
-      theater.setPersonality(s.controller, pid);
-      const spec = PERSONALITIES.find(p => p.id === pid);
-      if (spec) toast(`${s.controller.displayName}：${spec.label}`);
+      applyPersonalityWithProps(s, pid);
+      syncAllUI();
+      const spec = theater.getSpec(pid);
+      toast(`${s.controller.displayName}：${spec.label}`);
     });
 
     interactSelect.addEventListener('change', () => {
@@ -1043,10 +1278,11 @@ async function bootstrap(): Promise<void> {
       const c = activeChar();
       if (!c.loaded) return;
       if (c.sitting) { c.standUp(); toast('已起身'); return; }
-      if (!nature.benches.length) return;
-      let best = nature.benches[0];
+      const benches = currentBenches();
+      if (!benches.length) { toast('当前场景没有长椅', true); return; }
+      let best = benches[0];
       let bestD = c.position.distanceToSquared(best.position);
-      for (const b of nature.benches) {
+      for (const b of benches) {
         const d = c.position.distanceToSquared(b.position);
         if (d < bestD) { bestD = d; best = b; }
       }
@@ -1072,9 +1308,11 @@ async function bootstrap(): Promise<void> {
       toast('全员广场齐舞开始！');
     });
 
-    // TAB 2: Simple Geometric Props & Pose Editor
+    // TAB 2: Simple Geometric Props + Per-Prop Offset Sliders + Pose Editor
     const propGrid = element('prop-grid');
+    const propAdjustTarget = element<HTMLSelectElement>('prop-adjust-target');
     for (const prop of SIMPLE_PROPS) {
+      propAdjustTarget.add(new Option(prop.label, prop.id));
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.propId = prop.id;
@@ -1084,12 +1322,42 @@ async function bootstrap(): Promise<void> {
         const c = activeChar();
         if (!c.loaded) { toast('请先载入角色', true); return; }
         const on = attachments.toggleProp(c, prop.id);
+        if (on) propAdjustTarget.value = prop.id;
         syncPropButtons();
+        syncPropOffsetUI();
         sound.playBuildPlace();
-        toast(on ? `已佩戴 ${prop.label}` : `已卸下 ${prop.label}`);
+        toast(on ? `已佩戴 ${prop.label}（下方可微调位置与角度）` : `已卸下 ${prop.label}`);
       });
       propGrid.append(btn);
     }
+
+    propAdjustTarget.addEventListener('change', syncPropOffsetUI);
+    const bindPropOffset = (inputId: string, outId: string, key: 'x' | 'y' | 'z' | 'rx' | 'ry' | 'rz' | 'scale', suffix: string, digits: number) => {
+      const inp = element<HTMLInputElement>(inputId);
+      inp.addEventListener('input', () => {
+        const val = Number(inp.value);
+        element<HTMLOutputElement>(outId).value = `${val.toFixed(digits)}${suffix}`;
+        const propId = propAdjustTarget.value as PropId;
+        if (!attachments.isEquipped(activeChar().id, propId) && activeChar().loaded) {
+          attachments.equipProp(activeChar(), propId);
+          syncPropButtons();
+        }
+        attachments.setPropTransform(activeChar().id, propId, { [key]: val });
+      });
+    };
+    bindPropOffset('prop-off-x', 'prop-off-x-val', 'x', ' m', 2);
+    bindPropOffset('prop-off-y', 'prop-off-y-val', 'y', ' m', 2);
+    bindPropOffset('prop-off-z', 'prop-off-z-val', 'z', ' m', 2);
+    bindPropOffset('prop-rot-x', 'prop-rot-x-val', 'rx', '°', 0);
+    bindPropOffset('prop-rot-y', 'prop-rot-y-val', 'ry', '°', 0);
+    bindPropOffset('prop-rot-z', 'prop-rot-z-val', 'rz', '°', 0);
+    bindPropOffset('prop-scale', 'prop-scale-val', 'scale', '×', 2);
+
+    element('prop-reset-offset').addEventListener('click', () => {
+      attachments.resetPropTransform(activeChar().id, propAdjustTarget.value as PropId);
+      syncPropOffsetUI();
+      toast('已重置该道具偏移与角度');
+    });
 
     const customPropBone = element<HTMLSelectElement>('custom-prop-bone');
     for (const slot of CUSTOM_BONE_SLOTS) customPropBone.add(new Option(slot.label, slot.bone));
@@ -1170,14 +1438,18 @@ async function bootstrap(): Promise<void> {
       }
     });
 
-    // TAB 3: Atmosphere, Custom Map, Wind, Toys, Sandbox Builder, Audio
+    // TAB 3: High-Quality Map Switcher, Atmosphere, Custom Map, Wind, Toys, Builder, Audio
+    const mapSelect = element<HTMLSelectElement>('map-select');
+    for (const m of MAP_LIST) mapSelect.add(new Option(m.label, m.id));
+    element('map-description').textContent = MAP_LIST[0].description;
+    mapSelect.addEventListener('change', () => switchMap(mapSelect.value as MapId));
+
     const atmosSelect = element<HTMLSelectElement>('atmosphere-preset');
     atmosSelect.addEventListener('change', () => {
       const preset = atmosSelect.value as AtmospherePreset;
       atmosphere.applyPreset(preset, renderer.xr.isPresenting);
-      nature.group.visible = !renderer.xr.isPresenting && !atmosphere.isStudio && !atmosphere.hasCustomMap;
+      syncMapVisibility();
       sound.setAmbience(sound.ambienceEnabled, atmosphere.isNight);
-      markCollidersDirty();
     });
 
     const customMapInput = element<HTMLInputElement>('custom-map-input');
@@ -1189,8 +1461,7 @@ async function bootstrap(): Promise<void> {
       loadingElement.querySelector('b')!.textContent = '正在载入自定义地图…';
       try {
         const count = await atmosphere.loadCustomMap(file);
-        nature.group.visible = false;
-        markCollidersDirty();
+        syncMapVisibility();
         element<HTMLButtonElement>('clear-custom-map').disabled = false;
         element('custom-map-status').textContent = `自定义地图：${file.name} (${count} 碰撞面)`;
         for (const c of allChars()) if (c.loaded) c.place(new THREE.Vector3(0, 0.2, 0));
@@ -1204,11 +1475,11 @@ async function bootstrap(): Promise<void> {
     });
     element('clear-custom-map').addEventListener('click', () => {
       atmosphere.clearCustomMap();
-      nature.group.visible = !atmosphere.isStudio;
-      markCollidersDirty();
+      syncMapVisibility();
       element<HTMLButtonElement>('clear-custom-map').disabled = true;
-      element('custom-map-status').textContent = '当前：精细化运动实验公园';
-      toast('已恢复运动实验公园');
+      const info = MAP_LIST.find(m => m.id === activeMapId);
+      element('custom-map-status').textContent = `当前：${info?.label ?? '运动实验公园'}`;
+      toast('已恢复预设地图');
     });
 
     const windModeSelect = element<HTMLSelectElement>('wind-mode');
@@ -1226,7 +1497,8 @@ async function bootstrap(): Promise<void> {
     element<HTMLInputElement>('park-fan-toggle').addEventListener('change', event => {
       const on = (event.target as HTMLInputElement).checked;
       wind.setFanEnabled(on);
-      toast(on ? '已在广场放置定向小电风扇！' : '已收起小电风扇');
+      if (!on && gizmoSelection.kind === 'fan') { gizmoSelection = { kind: 'character' }; updateGizmo(); }
+      toast(on ? '已在广场放置定向小电风扇（可点击拖动）！' : '已收起小电风扇');
     });
 
     const laserToggleBtn = element<HTMLButtonElement>('laser-toggle');
@@ -1238,6 +1510,7 @@ async function bootstrap(): Promise<void> {
     });
     element('reset-balls').addEventListener('click', () => {
       balls.resetBalls();
+      if (gizmoSelection.kind === 'ball') { gizmoSelection = { kind: 'character' }; updateGizmo(); }
       toast('沙滩球已重置回广场');
     });
 
@@ -1253,21 +1526,28 @@ async function bootstrap(): Promise<void> {
       toast(`已放置摆件 ${item.id}（寻路自动绕障已更新）`);
     });
     element('builder-rotate').addEventListener('click', () => {
-      if (!builder.selected) { toast('请先放置或点击选中一个摆件', true); return; }
+      if (gizmoSelection.kind === 'map-item') {
+        gizmoSelection.item.object.rotation.y += Math.PI / 4;
+        gizmoSelection.item.object.updateMatrixWorld(true);
+        markCollidersDirty();
+        sound.playBuildPlace();
+        return;
+      }
+      if (!builder.selected) { toast('请先放置或点击选中一个摆件/地图元素', true); return; }
       builder.rotateSelected(Math.PI / 4);
       markCollidersDirty();
       sound.playBuildPlace();
     });
     element('builder-gizmo').addEventListener('click', () => {
       if (!builder.selected) { toast('请先放置或点击选中一个摆件', true); return; }
-      gizmoTargetKind = 'builder';
+      gizmoSelection = { kind: 'builder', id: builder.selected.id };
       gizmoEnabled.checked = true;
       updateGizmo();
       toast(`正在用 Gizmo 拖动摆件 ${builder.selected.id}`);
     });
     element('builder-delete').addEventListener('click', () => {
       if (builder.deleteSelected()) {
-        gizmoTargetKind = 'character';
+        gizmoSelection = { kind: 'character' };
         updateGizmo();
         markCollidersDirty();
         toast('已删除选中的摆件');
@@ -1275,7 +1555,7 @@ async function bootstrap(): Promise<void> {
     });
     element('builder-clear').addEventListener('click', () => {
       builder.clearAll();
-      gizmoTargetKind = 'character';
+      gizmoSelection = { kind: 'character' };
       updateGizmo();
       markCollidersDirty();
       toast('已清空全部自建摆件');
@@ -1298,7 +1578,7 @@ async function bootstrap(): Promise<void> {
       sound.setAmbience((event.target as HTMLInputElement).checked, atmosphere.isNight);
     });
 
-    // TAB 4: Human-like Dialogue Theater, Director Timeline, Mini-Games
+    // TAB 4: 12 Human-like Dialogue Scripts, 6 Preset Director Scripts, 14 Mini-Games
     const dialogueSelect = element<HTMLSelectElement>('dialogue-script');
     for (const sc of DIALOGUE_SCRIPTS) dialogueSelect.add(new Option(sc.title, sc.id));
     const updateDialogueSubtitle = () => {
@@ -1331,6 +1611,15 @@ async function bootstrap(): Promise<void> {
     element('custom-line-say').addEventListener('click', speakCustomLine);
     customLineInput.addEventListener('keydown', e => { if (e.key === 'Enter') speakCustomLine(); });
 
+    const directorPresetSelect = element<HTMLSelectElement>('director-preset');
+    for (const dp of DIRECTOR_PRESETS) directorPresetSelect.add(new Option(dp.title, dp.id));
+    const updateDirectorSub = () => {
+      const dp = DIRECTOR_PRESETS.find(p => p.id === directorPresetSelect.value);
+      element('director-preset-sub').textContent = dp?.subtitle ?? '';
+    };
+    updateDirectorSub();
+    directorPresetSelect.addEventListener('change', updateDirectorSub);
+
     const renderCueList = () => {
       const list = element('cue-list');
       list.replaceChildren();
@@ -1347,6 +1636,20 @@ async function bootstrap(): Promise<void> {
         list.append(row);
       });
     };
+
+    element('director-play-preset').addEventListener('click', () => {
+      const ok = director.loadPreset(directorPresetSelect.value, allChars());
+      if (!ok) { toast('请先载入至少 1 个角色', true); return; }
+      renderCueList();
+      director.play(
+        allChars(),
+        (charId, poseId) => slots.find(s => s.controller.id === charId)?.pose.applyPreset(poseId),
+        (char, text) => { theater.pushBubble(char.id, text, 2.8, false); sound.playSpeechBlip(1.0); },
+      );
+      const dp = DIRECTOR_PRESETS.find(p => p.id === directorPresetSelect.value);
+      toast(`导演预设开拍：${dp?.title ?? ''}`);
+    });
+
     element('cue-add').addEventListener('click', () => {
       const s = activeSlot();
       if (!s.controller.loaded) { toast('请先载入角色', true); return; }
@@ -1364,27 +1667,28 @@ async function bootstrap(): Promise<void> {
         (charId, poseId) => slots.find(s => s.controller.id === charId)?.pose.applyPreset(poseId),
         (char, text) => { theater.pushBubble(char.id, text, 2.6, false); sound.playSpeechBlip(1.0); },
       );
-      if (!ok) toast('请先记录至少一个路点', true);
+      if (!ok) toast('请先记录路点或点击上方预设剧本', true);
       else toast('多角色导演剧本开始播放！');
     });
     element('cue-stop').addEventListener('click', () => { director.stop(); toast('已停止导演剧本'); });
 
-    // Mini-games
-    element('game-red-light').addEventListener('click', () => {
-      if (!minigames.startRedLight(allChars(), camera, miniGameCallbacks)) toast('请先载入角色', true);
-    });
-    element('game-wacky-race').addEventListener('click', () => {
-      if (minigames.startWackyRace(allChars(), miniGameCallbacks)) {
-        camera.position.set(-21, 5.5, 5);
-        camera.lookAt(-13, 0.8, 0);
-        camera.rotation.reorder('YXZ'); yaw = camera.rotation.y; pitch = camera.rotation.x;
-      } else toast('请先载入角色', true);
-    });
-    element('game-star-hunt').addEventListener('click', () => {
-      if (!minigames.startStarHunt(allChars(), miniGameCallbacks)) toast('请先载入角色', true);
+    // 14 Mini-Games selector
+    const miniSelect = element<HTMLSelectElement>('minigame-select');
+    for (const g of MINI_GAMES) miniSelect.add(new Option(g.label, g.id));
+    const updateGameDesc = () => {
+      const g = MINI_GAMES.find(item => item.id === miniSelect.value);
+      element('minigame-desc').textContent = g?.description ?? '';
+    };
+    updateGameDesc();
+    miniSelect.addEventListener('change', updateGameDesc);
+
+    element('game-start').addEventListener('click', () => {
+      const id = miniSelect.value as Exclude<MiniGameId, 'none'>;
+      const ok = minigames.start(id, getMiniGameContext(), miniGameCallbacks);
+      if (!ok) toast('请先载入至少 1 个角色', true);
     });
     element('game-stop').addEventListener('click', () => {
-      minigames.stop(allChars());
+      minigames.stop(allChars(), (charId, poseId) => slots.find(s => s.controller.id === charId)?.pose.applyPreset(poseId));
       element('minigame-status').textContent = '未开启小游戏';
     });
 
@@ -1393,13 +1697,15 @@ async function bootstrap(): Promise<void> {
       const next = force ?? !studio.photoMode;
       studio.setPhotoMode(next);
       element('photo-exit-bar').hidden = !next;
+      if (next) toast('已进入纯净拍照模式：角色们看到镜头会做出专属反应！');
     };
     element('photo-toggle').addEventListener('click', () => togglePhotoMode());
     element('enter-photo-mode').addEventListener('click', () => togglePhotoMode(true));
     element('quick-exit-photo').addEventListener('click', () => togglePhotoMode(false));
 
     const snapPng = (transparent: boolean) => {
-      const hidden: THREE.Object3D[] = [nature.group, atmosphere.studioGroup, atmosphere.customMapGroup, builder.root, balls.root, wind.fanGroup, pathLine, gizmo.getHelper()];
+      const hidden: THREE.Object3D[] = [nature.group, atmosphere.studioGroup, atmosphere.customMapGroup, builder.root, balls.root, wind.fanGroup, pathLine, selectionRing, gizmo.getHelper()];
+      for (const tm of themedMaps.values()) hidden.push(tm.group);
       if (atmosphere.skyDome) hidden.push(atmosphere.skyDome);
       studio.capturePNG(renderer, scene, camera, transparent, hidden);
       toast(transparent ? '已保存透明背景 PNG 立绘！' : '已保存高清 PNG 照片！');
@@ -1534,11 +1840,30 @@ async function bootstrap(): Promise<void> {
     const charId = activeChar().id;
     const buttons = document.querySelectorAll<HTMLButtonElement>('#prop-grid button');
     for (const btn of buttons) {
-      const id = btn.dataset.propId as typeof SIMPLE_PROPS[number]['id'];
+      const id = btn.dataset.propId as PropId;
       btn.classList.toggle('active', attachments.isEquipped(charId, id));
     }
     const custom = attachments.getCustomInfo(charId);
     element('custom-prop-status').textContent = custom ? `已挂载：${custom.name}` : '未挂载自定义挂件';
+  }
+
+  function syncPropOffsetUI(): void {
+    const propId = (element<HTMLSelectElement>('prop-adjust-target').value || 'hero-sword') as PropId;
+    const t = attachments.getPropTransform(activeChar().id, propId);
+    element<HTMLInputElement>('prop-off-x').value = String(t.x);
+    element<HTMLOutputElement>('prop-off-x-val').value = `${t.x.toFixed(2)} m`;
+    element<HTMLInputElement>('prop-off-y').value = String(t.y);
+    element<HTMLOutputElement>('prop-off-y-val').value = `${t.y.toFixed(2)} m`;
+    element<HTMLInputElement>('prop-off-z').value = String(t.z);
+    element<HTMLOutputElement>('prop-off-z-val').value = `${t.z.toFixed(2)} m`;
+    element<HTMLInputElement>('prop-rot-x').value = String(t.rx);
+    element<HTMLOutputElement>('prop-rot-x-val').value = `${Math.round(t.rx)}°`;
+    element<HTMLInputElement>('prop-rot-y').value = String(t.ry);
+    element<HTMLOutputElement>('prop-rot-y-val').value = `${Math.round(t.ry)}°`;
+    element<HTMLInputElement>('prop-rot-z').value = String(t.rz);
+    element<HTMLOutputElement>('prop-rot-z-val').value = `${Math.round(t.rz)}°`;
+    element<HTMLInputElement>('prop-scale').value = String(t.scale);
+    element<HTMLOutputElement>('prop-scale-val').value = `${t.scale.toFixed(2)}×`;
   }
 
   function syncPoseControls(): void {
@@ -1563,14 +1888,52 @@ async function bootstrap(): Promise<void> {
 
   function updateGizmo(): void {
     finishInteraction();
-    if (gizmoTargetKind === 'builder' && builder.selected && gizmoEnabled.checked && !renderer.xr.isPresenting && !previewCamera.firstPerson) {
-      gizmo.enabled = true;
-      gizmo.attach(builder.selected.group);
+    const targetLabel = element('gizmo-target-label');
+    const allowed = gizmoEnabled.checked && !renderer.xr.isPresenting && !previewCamera.firstPerson;
+    if (!allowed) {
+      gizmo.enabled = false;
+      gizmo.detach();
+      targetLabel.textContent = 'Gizmo 已关闭';
       return;
     }
-    gizmoTargetKind = 'character';
-    gizmo.enabled = gizmoEnabled.checked && !renderer.xr.isPresenting && !previewCamera.firstPerson && activeChar().loaded;
-    if (gizmo.enabled) gizmo.attach(activeChar().root); else gizmo.detach();
+
+    if (gizmoSelection.kind === 'builder' && builder.selected) {
+      gizmo.enabled = true;
+      gizmo.attach(builder.selected.group);
+      targetLabel.textContent = `Gizmo 目标：自建摆件 ${builder.selected.id}`;
+      return;
+    }
+    if (gizmoSelection.kind === 'ball') {
+      const b = balls.findById(gizmoSelection.id);
+      if (b) {
+        gizmo.enabled = true;
+        gizmo.attach(b.mesh);
+        targetLabel.textContent = `Gizmo 目标：沙滩球 (${b.id})`;
+        return;
+      }
+    }
+    if (gizmoSelection.kind === 'fan' && wind.fanEnabled) {
+      gizmo.enabled = true;
+      gizmo.attach(wind.fanGroup);
+      targetLabel.textContent = 'Gizmo 目标：广场小电风扇';
+      return;
+    }
+    if (gizmoSelection.kind === 'map-item') {
+      gizmo.enabled = true;
+      gizmo.attach(gizmoSelection.item.object);
+      targetLabel.textContent = `Gizmo 目标：${gizmoSelection.item.label}`;
+      return;
+    }
+
+    gizmoSelection = { kind: 'character' };
+    gizmo.enabled = activeChar().loaded;
+    if (gizmo.enabled) {
+      gizmo.attach(activeChar().root);
+      targetLabel.textContent = `Gizmo 目标：${activeChar().displayName}`;
+    } else {
+      gizmo.detach();
+      targetLabel.textContent = 'Gizmo 目标：未载入角色';
+    }
   }
 
   function clearMovementInput(): void {
@@ -1792,7 +2155,7 @@ async function bootstrap(): Promise<void> {
         return;
       }
       if (!isARSupported) {
-        toast('该浏览器没有可启动的 WebXR AR 会话，将继续使用非 AR 公园场景', true);
+        toast('该浏览器没有可启动的 WebXR AR 会话，将继续使用非 AR 沙盒场景', true);
         return;
       }
       await startAR();
@@ -1815,6 +2178,7 @@ async function bootstrap(): Promise<void> {
         jumpButton.disabled = false;
         const spawn = xrEnvironment.cursor.valid ? await xrEnvironment.lockAnchorAtCursor() : new THREE.Vector3(0, 0, 0);
         s.controller.place(spawn ?? new THREE.Vector3(0, 0, 0));
+        maybeAutoAssignPersonality(s);
         statusCopy.textContent = `已载入角色 ${file.name}`;
         displayedExpressions = undefined;
         syncAllUI();
@@ -1951,11 +2315,12 @@ async function bootstrap(): Promise<void> {
       activeChar().setMode('manual', null);
       finishInteraction(); gizmo.detach(); gizmo.enabled = false;
       document.body.classList.add('in-ar');
-      nature.group.visible = false;
+      syncMapVisibility();
       builder.root.visible = false;
       balls.root.visible = false;
       wind.fanGroup.visible = false;
       particles.root.visible = false;
+      selectionRing.visible = false;
       laser.updateHit(null, elapsedTime);
       atmosphere.setARVisibility(true);
       slots.forEach((s, i) => { if (i !== activeSlotIndex) s.controller.root.visible = false; });
@@ -1985,7 +2350,7 @@ async function bootstrap(): Promise<void> {
     xrEnvironment.clearXRGeometry();
     document.body.classList.remove('in-ar');
     atmosphere.setARVisibility(false);
-    nature.group.visible = !atmosphere.isStudio && !atmosphere.hasCustomMap;
+    syncMapVisibility();
     builder.root.visible = true;
     balls.root.visible = true;
     wind.fanGroup.visible = wind.fanEnabled;
