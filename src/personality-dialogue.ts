@@ -272,146 +272,307 @@ export const DIALOGUE_SCRIPTS: readonly DialogueScript[] = [
   {
     id: 'morning-jog',
     title: '晨跑摸鱼现场',
-    subtitle: '体力告急时的互相甩锅日常',
+    subtitle: '体力告急时的互相甩锅日常（加长版）',
     lines: [
       { speakerSlot: 0, text: '说好今天跑五圈的，怎么才半圈你就往长椅上靠了？', mood: 'surprised' },
       { speakerSlot: 1, text: '这不叫偷懒，这叫“高强度间歇性恢复”，懂不懂科学健身啊！', mood: 'relaxed' },
-      { speakerSlot: 0, text: '你那叫高强度间歇性摆烂好吧……喘得像台老风扇了。', mood: 'happy' },
-      { speakerSlot: 1, text: '嘘！你看广场那边有颗球，咱改成踢球行不行？也算有氧！', mood: 'happy' },
-      { speakerSlot: 0, text: '……行吧，正好我鞋带也松了，顺便歇两分钟。', mood: 'relaxed' },
+      { speakerSlot: 0, text: '你那叫高强度间歇性摆烂好吧……喘得像台开了十年的老风扇。', mood: 'happy' },
+      { speakerSlot: 1, text: '喂！你看刚才那阵风那么大，逆风跑一圈等于平时跑三圈！', mood: 'angry' },
+      { speakerSlot: 0, text: '那顺风那半圈你怎么也没见跑快啊，慢得像在逛早市。', mood: 'happy' },
+      { speakerSlot: 1, text: '那是……我在欣赏公园新铺的石板路！做人不能只顾着埋头赶路！', mood: 'relaxed' },
+      { speakerSlot: 0, text: '行行行，歪理全让你占完了。再给你三十秒，必须起身！', mood: 'angry' },
+      { speakerSlot: 1, text: '嘘！你看广场那边有颗沙滩球，咱改成踢球行不行？也算有氧！', mood: 'happy' },
+      { speakerSlot: 0, text: '……咳，那行吧，正好我鞋带也松了，踢完球顺便买杯冰豆浆。', mood: 'relaxed' },
+      { speakerSlot: 1, text: '早说嘛！我就知道你其实也早想摸鱼了哈哈！', mood: 'happy' },
     ],
   },
   {
     id: 'hero-quest',
     title: '小勇者的公园大冒险',
-    subtitle: '中二病发作但十分可爱的出征日常',
+    subtitle: '中二病发作但十分可爱的出征日常（加长版）',
     lines: [
       { speakerSlot: 0, text: '站住！前方就是传说中的三道石墙迷宫，本勇者要亲自探路！', mood: 'happy' },
       { speakerSlot: 1, text: '呃……那不是公园北边绕两步就能走出来的矮墙花坛吗？', mood: 'surprised' },
-      { speakerSlot: 0, text: '别拆台啊！气氛都烘托到这了，快配合我摆个备战姿势！', mood: 'angry' },
-      { speakerSlot: 1, text: '好好好，勇者大人！那通关以后能去买冰奶茶吗？', mood: 'happy' },
-      { speakerSlot: 0, text: '咳……打完这场仗就去！今天我请客，加双份珍珠！', mood: 'happy' },
+      { speakerSlot: 0, text: '别拆台啊！剑都拔出来了，气氛都烘托到这了，快配合我一下！', mood: 'angry' },
+      { speakerSlot: 1, text: '好好好，英勇无畏的勇者大人，请问我们的最终 Boss 是谁？', mood: 'happy' },
+      { speakerSlot: 0, text: '就是盘踞在浅水池塘旁边那三片荷叶——不对，是刚才那只史莱姆！', mood: 'happy' },
+      { speakerSlot: 1, text: '那你刚才踩进浅水池溅得满脚水花，也是勇者的必经试炼吗？', mood: 'surprised' },
+      { speakerSlot: 0, text: '那叫“水之洗礼”！一般人想体验还没有这个觉悟呢！', mood: 'relaxed' },
+      { speakerSlot: 1, text: '噗，行吧！那勇者大人，通关迷宫之后有什么战利品呀？', mood: 'happy' },
+      { speakerSlot: 0, text: '咳……打完这场仗就去买冰奶茶！今天我请客，加双份珍珠！', mood: 'happy' },
+      { speakerSlot: 1, text: '冲鸭！！为了双份珍珠，我现在比你更像勇者！', mood: 'happy' },
     ],
   },
   {
     id: 'maze-lost',
     title: '迷宫路痴互怼',
-    subtitle: '原地转三圈还死不承认的经典戏码',
+    subtitle: '原地转三圈还死不承认的经典戏码（加长版）',
     lines: [
-      { speakerSlot: 0, text: '等等，脚下这块地砖我是不是三分钟前刚踩过？', mood: 'surprised' },
+      { speakerSlot: 0, text: '等等，脚下这块珊瑚色地砖我是不是三分钟前刚踩过？', mood: 'surprised' },
       { speakerSlot: 1, text: '不可能！我的方向感向来跟高精度导航一样稳！', mood: 'relaxed' },
       { speakerSlot: 0, text: '那你解释一下为啥咱俩又回到起点牌子前面大眼瞪小眼了？', mood: 'angry' },
       { speakerSlot: 1, text: '那是……设计师故意把路修成莫比乌斯环的！绝不是我带错路！', mood: 'surprised' },
-      { speakerSlot: 0, text: '信你个鬼，下次出门还是老老实实开自动寻路吧！', mood: 'happy' },
+      { speakerSlot: 0, text: '三道墙总共才四个拐角，你是怎么精准把每个死胡同都打卡一遍的？', mood: 'angry' },
+      { speakerSlot: 1, text: '这叫“全图探索度 100%”！强迫症玩家看到没走过的岔路会难受的！', mood: 'happy' },
+      { speakerSlot: 0, text: '合着我陪你在这儿当人肉扫地机器人呢？腿都走酸了！', mood: 'surprised' },
+      { speakerSlot: 1, text: '别急别急，前面左转肯定就是出口——哎呀怎么又是一面墙？', mood: 'surprised' },
+      { speakerSlot: 0, text: '信你个鬼，把指挥权交出来，我现在就开自动寻路带你出去！', mood: 'happy' },
+      { speakerSlot: 1, text: '好嘛好嘛，下次我负责在后面喊加油，绝不乱指路了！', mood: 'relaxed' },
     ],
   },
   {
     id: 'photo-shoot',
     title: '广场营业摆拍中',
-    subtitle: '毛毛出片现场的真实幕后吐槽',
+    subtitle: '毛毛出片现场的真实幕后吐槽（加长版）',
     lines: [
       { speakerSlot: 0, text: '快快快，这边逆光绝了！你往左挪半步，别挡着我耳朵！', mood: 'happy' },
       { speakerSlot: 1, text: '我这姿势会不会太僵了啊？感觉像刚充完电的展示模型。', mood: 'surprised' },
       { speakerSlot: 0, text: '没事，稍微歪个头笑一下——对对对！别眨眼，三、二、一！', mood: 'happy' },
+      { speakerSlot: 1, text: '等等刚才一阵微风把我毛吹乱了！这张不算，重来重来！', mood: 'surprised' },
+      { speakerSlot: 0, text: '其实飘起来那瞬间还挺有电影感的，要不再开个柔光滤镜试试？', mood: 'happy' },
+      { speakerSlot: 1, text: '那必须的！再把焦距拉近一点，我要那种杂志封面的高级感！', mood: 'relaxed' },
+      { speakerSlot: 0, text: '好家伙要求真多，来，双手叉腰看镜头，表情别太严肃！', mood: 'happy' },
       { speakerSlot: 1, text: '拍好了吗我脸都笑酸了，快给我看看有没有把我拍矮！', mood: 'surprised' },
-      { speakerSlot: 0, text: '哈哈放心，角度拉得老帅了，回去直接换头像！', mood: 'happy' },
+      { speakerSlot: 0, text: '哈哈放心，低角度仰拍给你拉得气场两米八，直接能当头像！', mood: 'happy' },
+      { speakerSlot: 1, text: '耶！顺便导一张透明立绘出来，我要拿去做表情包！', mood: 'happy' },
     ],
   },
   {
     id: 'night-chat',
     title: '深夜路灯下闲聊',
-    subtitle: '微风与萤火虫里的温柔小吐槽',
+    subtitle: '微风与萤火虫里的温柔小吐槽（加长版）',
     lines: [
       { speakerSlot: 0, text: '今晚的风吹着好舒服呀，连萤火虫都跑出来凑热闹了。', mood: 'relaxed' },
       { speakerSlot: 1, text: '是啊，白天跑道上闹哄哄的，晚上安静下来感觉整个世界都是咱俩的。', mood: 'happy' },
+      { speakerSlot: 0, text: '而且你发现没有，路灯亮起来以后，池塘水面反光还挺好看的。', mood: 'relaxed' },
+      { speakerSlot: 1, text: '嗯，就是刚才有只萤火虫差点撞我鼻尖上，吓了我一小跳。', mood: 'happy' },
       { speakerSlot: 0, text: '诶你说，屏幕外面那个人现在是不是也在偷偷看着咱们笑？', mood: 'surprised' },
-      { speakerSlot: 1, text: '肯定在！说不定刚还顺手给我点了好几下摸头呢。', mood: 'happy' },
-      { speakerSlot: 0, text: '哈哈，那我们也朝镜头打个招呼吧——晚安啦，今天也辛苦了！', mood: 'happy' },
+      { speakerSlot: 1, text: '肯定在！说不定刚还顺手给我点了好几下摸头呢，耳朵都快被撸热了。', mood: 'happy' },
+      { speakerSlot: 0, text: '哈哈，要是平时累了，能来这儿看看咱们瞎晃悠放松一下也挺好的。', mood: 'relaxed' },
+      { speakerSlot: 1, text: '对呀，不管今天顺不顺利，至少在这个小公园里永远有好天气和好朋友。', mood: 'happy' },
+      { speakerSlot: 0, text: '那我们也朝镜头挥挥手打个招呼吧——晚安啦，今天也辛苦了！', mood: 'happy' },
+      { speakerSlot: 1, text: '早点休息别熬夜哦，明天再来找我们玩！', mood: 'relaxed' },
     ],
   },
   {
     id: 'ball-banter',
     title: '草地踢球菜鸡互啄',
-    subtitle: '一脚世界波踢进池塘的惨案',
+    subtitle: '一脚世界波踢进池塘的惨案（加长版）',
     lines: [
       { speakerSlot: 0, text: '看好！接我这脚无敌旋风世界波——哎呀踢歪了！！', mood: 'surprised' },
       { speakerSlot: 1, text: '大哥，你这球直接拐弯飞去池塘里喂荷叶了啊！', mood: 'surprised' },
       { speakerSlot: 0, text: '意外意外！刚才突然刮了一阵邪风把球吹偏了，真的！', mood: 'relaxed' },
-      { speakerSlot: 1, text: '微风滑块明明才开了一点点好吧！谁踢飞的谁去捡！', mood: 'angry' },
-      { speakerSlot: 0, text: '好嘛好嘛我去捡，等会儿看我一个冲刺把场子找回来！', mood: 'happy' },
+      { speakerSlot: 1, text: '微风滑块明明才开了一点点好吧！你就是瞄准系统没校准！', mood: 'angry' },
+      { speakerSlot: 0, text: '胡说！刚才明明是草皮太滑，我差点来个原地滑步劈叉！', mood: 'surprised' },
+      { speakerSlot: 1, text: '行行行，别找借口了，老规矩：谁踢飞的谁去捡！', mood: 'happy' },
+      { speakerSlot: 0, text: '那你可得在这儿乖乖守门，不许趁我捡球的时候偷把球门移走！', mood: 'angry' },
+      { speakerSlot: 1, text: '谁会用 Gizmo 偷偷移球门啊……不过你一提醒我倒真想试试哈哈！', mood: 'happy' },
+      { speakerSlot: 0, text: '喂！！不许作弊！球捡回来了，看我这脚必杀低射！', mood: 'happy' },
+      { speakerSlot: 1, text: '来吧！这次我保证用脸——不对，用脚给你稳稳拦下来！', mood: 'happy' },
     ],
   },
   {
     id: 'shrine-fortune',
     title: '樱花树下抽签玄学',
-    subtitle: '大吉与凶之间的强行挽尊',
+    subtitle: '大吉与凶之间的强行挽尊（加长版）',
     lines: [
       { speakerSlot: 0, text: '快看我抽到了大吉！上面说今天宜摸鱼、宜喝奶茶、宜暴富！', mood: 'happy' },
       { speakerSlot: 1, text: '真的假的？哪家神社签文写“宜摸鱼”的啊你别瞎编！', mood: 'surprised' },
-      { speakerSlot: 0, text: '哈哈意思差不多啦！轮到你了，快抽一个看看手气！', mood: 'happy' },
+      { speakerSlot: 0, text: '翻译一下差不多就是这个意思嘛，精神领会到位就行！', mood: 'happy' },
+      { speakerSlot: 1, text: '行，那我也诚心摇一个——樱花神明保佑，给个超大吉吧！', mood: 'relaxed' },
+      { speakerSlot: 0, text: '快念快念，上面写了啥？怎么表情突然凝固了？', mood: 'happy' },
       { speakerSlot: 1, text: '……“末吉：今日切忌与损友打赌”。呃，这签好像有点太准了。', mood: 'surprised' },
-      { speakerSlot: 0, text: '哈哈哈哈！那赶紧绑树枝上，然后请我喝杯樱花拿铁消消灾！', mood: 'happy' },
+      { speakerSlot: 0, text: '哈哈哈哈！那咱俩刚才打赌谁先跑过红桥，你岂不是稳输？', mood: 'happy' },
+      { speakerSlot: 1, text: '不算不算！抽签之前立的赌约不具备法律效力，我要申请重抽！', mood: 'angry' },
+      { speakerSlot: 0, text: '哪有重抽的！赶紧把签绑树枝上，然后请我喝杯樱花拿铁消消灾！', mood: 'happy' },
+      { speakerSlot: 1, text: '好嘛好嘛，就当花钱买平安了，走，红桥那边拍照去！', mood: 'relaxed' },
     ],
   },
   {
     id: 'cyber-ramen',
     title: '赛博天台深夜拉面局',
-    subtitle: '霓虹灯下的灵魂宵夜拷问',
+    subtitle: '霓虹灯下的灵魂宵夜拷问（加长版）',
     lines: [
       { speakerSlot: 0, text: '都十一点半了，霓虹招牌一亮我肚子就开始抗议了……', mood: 'relaxed' },
       { speakerSlot: 1, text: '刚才是谁信誓旦旦说晚上坚决不吃碳水的来着？', mood: 'surprised' },
       { speakerSlot: 0, text: '那是十点钟的我说的！现在十一点半的我宣布那份承诺作废！', mood: 'angry' },
-      { speakerSlot: 1, text: '行吧行吧，老板来两碗叉烧拉面，溏心蛋加双份！', mood: 'happy' },
-      { speakerSlot: 0, text: '还是你懂我！吃完咱再在天桥上吹吹风消食！', mood: 'happy' },
+      { speakerSlot: 1, text: '好家伙，一个半小时就完成了自我迭代，很赛博朋克啊。', mood: 'happy' },
+      { speakerSlot: 0, text: '你闻闻这拉面摊飘过来的豚骨汤味儿，忍得住的根本不是碳基生物！', mood: 'happy' },
+      { speakerSlot: 1, text: '其实……我刚才路过天桥的时候也偷偷咽了两次口水。', mood: 'surprised' },
+      { speakerSlot: 0, text: '哈哈哈早说嘛！老板，来两碗特浓叉烧拉面，溏心蛋加双份！', mood: 'happy' },
+      { speakerSlot: 1, text: '我那碗要多加葱花和海苔，再顺便配两串烤鸡皮！', mood: 'happy' },
+      { speakerSlot: 0, text: '吃完咱就在天台吹吹夜风看霓虹，减肥的事交给明天的自己吧！', mood: 'relaxed' },
+      { speakerSlot: 1, text: '赞成！明天的自己一定精力充沛、热爱跑步！', mood: 'happy' },
     ],
   },
   {
     id: 'camp-jokes',
     title: '森林篝火冷笑话大会',
-    subtitle: '烤棉花糖时的降温冷笑话',
+    subtitle: '烤棉花糖时的降温冷笑话（加长版）',
     lines: [
       { speakerSlot: 0, text: '篝火这么暖和，我给大家讲个冷笑话降降温吧！', mood: 'happy' },
       { speakerSlot: 1, text: '我有种非常不祥的预感……你确定不先专心烤你的棉花糖吗？', mood: 'surprised' },
       { speakerSlot: 0, text: '问：一只毛毛走进图书馆，为什么要踮着脚走？', mood: 'happy' },
-      { speakerSlot: 1, text: '因为……怕吵到别人？', mood: 'relaxed' },
+      { speakerSlot: 1, text: '因为……怕脚步声太大吵到别人？', mood: 'relaxed' },
       { speakerSlot: 0, text: '错！因为界面里不小心被切成了“踮脚 · 静音步道”！', mood: 'happy' },
       { speakerSlot: 1, text: '……好冷，快把篝火再添两根柴，我鸡皮疙瘩起来了！', mood: 'surprised' },
+      { speakerSlot: 0, text: '别走啊还有第二个！为什么小勇者从来不迷路？', mood: 'happy' },
+      { speakerSlot: 1, text: '因为他开了自动寻路？', mood: 'relaxed' },
+      { speakerSlot: 0, text: '不对，是因为他开了“无视目标”，走到哪儿都算通关！', mood: 'happy' },
+      { speakerSlot: 1, text: '哈哈哈这个居然有点好笑！快看你棉花糖烤焦啦，别讲了快吃！', mood: 'surprised' },
     ],
   },
   {
     id: 'milk-tea-debate',
     title: '当代冰奶茶纠结实录',
-    subtitle: '全糖少冰还是三分糖去冰的世纪辩论',
+    subtitle: '全糖少冰还是三分糖去冰的世纪辩论（加长版）',
     lines: [
       { speakerSlot: 0, text: '点奶茶啦！我要三分糖少冰加椰果，你呢？', mood: 'happy' },
       { speakerSlot: 1, text: '三分糖？那不就跟喝刷锅水差不多嘛，必须七分糖正常冰才够灵魂！', mood: 'surprised' },
       { speakerSlot: 0, text: '你懂什么！三分糖才能喝出茶香，顺便心理安慰自己不会长胖！', mood: 'angry' },
       { speakerSlot: 1, text: '一边加双份芝士奶盖一边说怕长胖，你这逻辑真硬核啊。', mood: 'happy' },
-      { speakerSlot: 0, text: '闭嘴！反正今天走这么多步，热量早就抵消了！下单下单！', mood: 'happy' },
+      { speakerSlot: 0, text: '奶盖是蛋白质，不算糖！科学的事情你少管！', mood: 'angry' },
+      { speakerSlot: 1, text: '那我这杯里的珍珠是用木薯做的，四舍五入也算粗粮健康餐咯？', mood: 'happy' },
+      { speakerSlot: 0, text: '……听你这么一说突然觉得好有道理，那我也加一份黑糖波霸！', mood: 'surprised' },
+      { speakerSlot: 1, text: '哈哈哈我就知道！甜度要不要顺便升级到五分糖？', mood: 'happy' },
+      { speakerSlot: 0, text: '成交！反正今天在公园走这么多步，热量早就抵消了！', mood: 'happy' },
+      { speakerSlot: 1, text: '干杯！快乐水万岁！', mood: 'happy' },
     ],
   },
   {
     id: 'tsundere-vs-idol',
     title: '傲娇与显眼包的日常斗嘴',
-    subtitle: '谁才是公园人气王',
+    subtitle: '谁才是公园人气王（加长版）',
     lines: [
       { speakerSlot: 0, text: '喂！你别老拿那根荧光棒在我眼前晃来晃去的，晃花眼了！', mood: 'angry' },
       { speakerSlot: 1, text: '诶嘿嘿，明明你刚才偷偷跟着我的节拍踩点了吧，我都看见啦~', mood: 'happy' },
       { speakerSlot: 0, text: '胡、胡说！那是地砖有点滑，我只是在找平衡好吗！', mood: 'surprised' },
-      { speakerSlot: 1, text: '好啦好啦，那下一首双人舞你站我旁边，我分你半边镜头！', mood: 'happy' },
+      { speakerSlot: 1, text: '那你刚才背过去偷偷练招手姿势，也是在活动肩周炎吗？', mood: 'happy' },
+      { speakerSlot: 0, text: '你这家伙眼睛怎么这么尖……再说我就把你荧光棒藏树后面去！', mood: 'angry' },
+      { speakerSlot: 1, text: '好啦好啦不逗你啦，其实你刚才抱胸耍酷那一下超级上镜的！', mood: 'happy' },
+      { speakerSlot: 0, text: '咳……那、那当然，本大爷天生就是主角脸，用不着刻意营业。', mood: 'relaxed' },
+      { speakerSlot: 1, text: '那下一首双人舞你站我旁边好不好？我分你一半 C 位镜头！', mood: 'happy' },
       { speakerSlot: 0, text: '哼……看在你诚心邀请的份上，我就勉为其难陪你跳一段吧！', mood: 'relaxed' },
+      { speakerSlot: 1, text: '耶！就知道你最好啦，音乐起！', mood: 'happy' },
     ],
   },
   {
     id: 'knight-guard-oops',
     title: '小骑士护驾翻车现场',
-    subtitle: '认认真真但迷迷糊糊的护卫日常',
+    subtitle: '认认真真但迷迷糊糊的护卫日常（加长版）',
     lines: [
       { speakerSlot: 0, text: '报告！本骑士刚才围绕广场巡逻三圈，成功驱离了一颗可疑沙滩球！', mood: 'happy' },
       { speakerSlot: 1, text: '……那颗球是我刚买来玩的，你一脚给它踢进树丛里了啊！', mood: 'surprised' },
       { speakerSlot: 0, text: '咳咳！它刚才滚动速度极快，疑似对本方人员构成威胁！', mood: 'angry' },
-      { speakerSlot: 1, text: '好好好，英勇的小骑士，现在能不能帮我把球捡回来呀？', mood: 'happy' },
+      { speakerSlot: 1, text: '它那是被风吹的！而且你刚才正步走得太认真，还顺脚踢飞了两个雪糕筒！', mood: 'surprised' },
+      { speakerSlot: 0, text: '那是……战术清场！确保护卫通道畅通无阻！', mood: 'relaxed' },
+      { speakerSlot: 1, text: '好好好，英勇的小骑士，那刚才躲在花箱后面偷瞄的是谁呀？', mood: 'happy' },
+      { speakerSlot: 0, text: '那是隐蔽侦察！顺便系了一下有点松的鞋带……', mood: 'surprised' },
+      { speakerSlot: 1, text: '噗，行啦，现在能不能劳驾骑士大人帮我把沙滩球捡回来呀？', mood: 'happy' },
       { speakerSlot: 0, text: '包在我身上！这就开启冲刺模式——诶呀小皇冠差点飞了！', mood: 'surprised' },
+      { speakerSlot: 1, text: '慢点跑扶好帽子哈哈，安全第一！', mood: 'happy' },
+    ],
+  },
+  {
+    id: 'weekend-bed',
+    title: '周末赖床哲学课',
+    subtitle: '起不来床的狡辩艺术与终极妥协',
+    lines: [
+      { speakerSlot: 0, text: '太阳都晒到头顶了，你不是说周末要早起出来晒太阳吗？', mood: 'surprised' },
+      { speakerSlot: 1, text: '我在被窝里进行了长达两小时的深度冥想，精神已经先来公园了。', mood: 'relaxed' },
+      { speakerSlot: 0, text: '怪不得你现在走路还一副梦游步的样子，眼睛睁开了吗？', mood: 'happy' },
+      { speakerSlot: 1, text: '睁开了一半……另一半还在充电中，请勿拍打喂食。', mood: 'relaxed' },
+      { speakerSlot: 0, text: '别睡别睡！你看公园今天风这么舒服，走两步就清醒了！', mood: 'happy' },
+      { speakerSlot: 1, text: '前面那张木长椅看起来好软，要不咱坐那儿把周末哲学讨论完？', mood: 'relaxed' },
+      { speakerSlot: 0, text: '你要是现在坐上去，我敢打赌三秒钟后你头顶就会冒出睡觉气泡！', mood: 'surprised' },
+      { speakerSlot: 1, text: '怎么可能，我意志力很强的……除非旁边再配一杯热可可。', mood: 'happy' },
+      { speakerSlot: 0, text: '好吧，算我输了！走，先去买热可可，喝完陪我玩一局木头人！', mood: 'happy' },
+      { speakerSlot: 1, text: '成交！为了热可可，我现在电量立刻恢复到 80%！', mood: 'happy' },
+    ],
+  },
+  {
+    id: 'park-workout',
+    title: '公园自律三分钟',
+    subtitle: '立下魔鬼训练 flag 到当场投降的全过程',
+    lines: [
+      { speakerSlot: 0, text: '今天开始执行魔鬼训练计划：高抬腿一百个、冲刺两圈、独木桥十趟！', mood: 'happy' },
+      { speakerSlot: 1, text: '哇塞听起来好热血！那我负责在旁边拿荧光棒给你喊加油！', mood: 'happy' },
+      { speakerSlot: 0, text: '不行，好兄弟有福同享有难同当，你也得一起练！', mood: 'angry' },
+      { speakerSlot: 1, text: '诶？！我刚才只是路过顺口夸了一句啊！', mood: 'surprised' },
+      { speakerSlot: 0, text: '少废话，一二一、一二一！膝盖抬高点，别划水！', mood: 'happy' },
+      { speakerSlot: 1, text: '呼……呼……这才过去四十秒，为什么感觉像跑完了一场马拉松？', mood: 'surprised' },
+      { speakerSlot: 0, text: '……说实话，我小腿也有点发抖了，是不是咱们热身太猛了？', mood: 'surprised' },
+      { speakerSlot: 1, text: '专家都说了，过度训练容易受伤，循序渐进才是王道！', mood: 'relaxed' },
+      { speakerSlot: 0, text: '有道理！那今天的魔鬼训练就先圆满达成第一阶段，散步放松去！', mood: 'happy' },
+      { speakerSlot: 1, text: '哈哈哈自律三分钟，奖励自己休息三小时，完美！', mood: 'happy' },
+    ],
+  },
+  {
+    id: 'hero-interview',
+    title: '勇者团离谱招新',
+    subtitle: '中二勇者面试新队友的爆笑谈判',
+    lines: [
+      { speakerSlot: 0, text: '欢迎来到公园勇者团面试现场！请先展示一下你的绝招！', mood: 'happy' },
+      { speakerSlot: 1, text: '我的绝招是……可以在长椅上一秒入睡，并且绝不抢队友镜头。', mood: 'relaxed' },
+      { speakerSlot: 0, text: '呃，听起来战斗力不太行啊，那你会挥剑或者举盾吗？', mood: 'surprised' },
+      { speakerSlot: 1, text: '不会，但我会精准记住全城最好喝的五家奶茶店营业时间！', mood: 'happy' },
+      { speakerSlot: 0, text: '……等一下，这属于极其稀缺的后勤战略人才啊！', mood: 'surprised' },
+      { speakerSlot: 1, text: '而且我还会开手电筒照路、会找迷宫出口、还能帮你拍出片合照！', mood: 'happy' },
+      { speakerSlot: 0, text: '太强了！那请问你对入团福利有什么要求吗？', mood: 'happy' },
+      { speakerSlot: 1, text: '每天工作不超过半小时，其余时间自由逛公园，每周报销两杯奶茶！', mood: 'relaxed' },
+      { speakerSlot: 0, text: '成交！我现在宣布任命你为勇者团副团长兼首席摸鱼官！', mood: 'happy' },
+      { speakerSlot: 1, text: '合作愉快团长！那咱现在就下班喝奶茶去吧！', mood: 'happy' },
+    ],
+  },
+  {
+    id: 'rainy-shelter',
+    title: '雨天屋檐下闲聊',
+    subtitle: '躲雨时的慢节奏治愈对话',
+    lines: [
+      { speakerSlot: 0, text: '哇，好像快起雾下雨了，幸好这儿风景朦朦胧胧的还挺好看。', mood: 'relaxed' },
+      { speakerSlot: 1, text: '我其实还蛮喜欢这种凉爽天气的，吹着风一点都不闷。', mood: 'happy' },
+      { speakerSlot: 0, text: '要是一会儿真的下雨了，咱们就在隧道屋顶或者神社檐下听雨吧。', mood: 'relaxed' },
+      { speakerSlot: 1, text: '听起来好舒服，再配点白噪音，感觉能发呆一整个下午。', mood: 'relaxed' },
+      { speakerSlot: 0, text: '对了，你平时心情不太好的时候，都会干嘛呀？', mood: 'surprised' },
+      { speakerSlot: 1, text: '就随便走走呀，看看树、踢踢球、或者找朋友讲两句没营养的废话。', mood: 'happy' },
+      { speakerSlot: 0, text: '哈哈，那我现在就在陪你讲没营养的废话，是不是心情好多了？', mood: 'happy' },
+      { speakerSlot: 1, text: '嗯！有人一起犯傻的时候，好像什么烦恼都会变小一半。', mood: 'happy' },
+      { speakerSlot: 0, text: '那约好了，以后不管晴天还是雨天，随时来广场集合！', mood: 'happy' },
+      { speakerSlot: 1, text: '拉钩！不许放鸽子哦！', mood: 'happy' },
+    ],
+  },
+  {
+    id: 'missing-ball',
+    title: '沙滩球失踪悬案',
+    subtitle: '悬疑侦探式互相甩锅大会',
+    lines: [
+      { speakerSlot: 0, text: '大事件！广场上那颗薄荷绿沙滩球不见了！全员原地别动！', mood: 'surprised' },
+      { speakerSlot: 1, text: '你先别演名侦探了，刚才最后碰球的人明明就是你自己吧？', mood: 'angry' },
+      { speakerSlot: 0, text: '胡说！根据脚印分析，它一定是被某个神秘的整活王偷偷拖走了！', mood: 'happy' },
+      { speakerSlot: 1, text: '可今天在场的除了我就只有你啊……等等，你看那边草丛里反光的是啥？', mood: 'surprised' },
+      { speakerSlot: 0, text: '真相只有一个——凶手就是……刚才那阵大风！', mood: 'happy' },
+      { speakerSlot: 1, text: '少来！刚才明明是你一脚把它踢飞，还顺手点了 Gizmo 把它拖到天上！', mood: 'angry' },
+      { speakerSlot: 0, text: '咳咳，那叫“空间物理实验”，看看它落下来能弹几下嘛！', mood: 'surprised' },
+      { speakerSlot: 1, text: '结果弹到围栏外面找不着了对不对？快点去按一下重置沙滩球！', mood: 'happy' },
+      { speakerSlot: 0, text: '嘿嘿，按完它就瞬移回广场啦！破案速度史上最快！', mood: 'happy' },
+      { speakerSlot: 1, text: '服了你了大侦探，下次再乱丢球我就把你小皇冠藏起来！', mood: 'happy' },
+    ],
+  },
+  {
+    id: 'fireworks-wish',
+    title: '星夜烟火的约定',
+    subtitle: '热闹又温柔的许愿与年终闲聊',
+    lines: [
+      { speakerSlot: 0, text: '哇，夜景模式下抬头看星空，气氛一下子就浪漫起来了！', mood: 'happy' },
+      { speakerSlot: 1, text: '是呀，感觉马上就要有烟花在天边炸开一样，荧光棒都准备好了！', mood: 'happy' },
+      { speakerSlot: 0, text: '趁着现在萤火虫还在飞，咱们每人许一个愿望吧！', mood: 'relaxed' },
+      { speakerSlot: 1, text: '那我先许：希望以后天天都能吃到好吃的，永远不用早起！', mood: 'happy' },
+      { speakerSlot: 0, text: '哈哈好朴实！我的愿望是希望咱们这个小世界越来越热闹，多来几位新伙伴！', mood: 'happy' },
+      { speakerSlot: 1, text: '对呀！人多了就能一起玩抢椅子、打史莱姆、还能排一整支广场舞团！', mood: 'happy' },
+      { speakerSlot: 0, text: '也祝屏幕外面正在看我们的你，新的一年顺顺利利、天天开心！', mood: 'happy' },
+      { speakerSlot: 1, text: '烦恼全消、好运爆棚、想做的事全都成功！', mood: 'happy' },
+      { speakerSlot: 0, text: '来，倒数三二一，一起跳起来庆祝一下吧！', mood: 'happy' },
+      { speakerSlot: 1, text: '三、二、一——耶！！干杯！✨', mood: 'happy' },
     ],
   },
 ];
@@ -435,6 +596,7 @@ const LANDMARK_SPOTS: Record<string, THREE.Vector3[]> = {
 export class PersonalityAndTheater {
   private readonly states = new Map<string, PersonalityState>();
   readonly bubbles = new Map<string, BubbleMessage>();
+  dialogueLoop = false;
   private readonly photoReactedIds = new Set<string>();
   private readonly photoSavedPoses = new Map<string, PosePresetId>();
   private wasPhotoMode = false;
@@ -447,6 +609,7 @@ export class PersonalityAndTheater {
     participants: CharacterController[];
     activeSpeaker: CharacterController | null;
     activeListener: CharacterController | null;
+    allowLoop: boolean;
   } | null = null;
 
   get dialoguePlaying(): boolean { return this.activeDialogue !== null; }
@@ -505,6 +668,7 @@ export class PersonalityAndTheater {
     script: DialogueScript | { title: string; lines: DialogueLine[] },
     characters: CharacterController[],
     onLineStart?: (speaker: CharacterController, line: DialogueLine) => void,
+    allowLoop = true,
   ): boolean {
     const loaded = characters.filter(c => c.loaded);
     if (!loaded.length || !script.lines.length) return false;
@@ -517,6 +681,7 @@ export class PersonalityAndTheater {
       participants: loaded,
       activeSpeaker: null,
       activeListener: null,
+      allowLoop,
     };
     this.advanceDialogue(onLineStart);
     return true;
@@ -537,8 +702,12 @@ export class PersonalityAndTheater {
     if (dlg.activeSpeaker?.expressions) dlg.activeSpeaker.expressions.speaking = false;
     dlg.index += 1;
     if (dlg.index >= dlg.lines.length) {
-      this.activeDialogue = null;
-      return;
+      if (this.dialogueLoop && dlg.allowLoop) {
+        dlg.index = 0;
+      } else {
+        this.activeDialogue = null;
+        return;
+      }
     }
     const line = dlg.lines[dlg.index];
     const speaker = dlg.participants[line.speakerSlot % dlg.participants.length];

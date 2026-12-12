@@ -260,7 +260,11 @@
 
         <!-- TAB 4: THEATER (DIALOGUE, DIRECTOR, MINIGAMES) -->
         <div class="tab-pane non-ar-only" data-pane="theater">
-          <div class="section-label">人味台词小剧场（自动对视+口型）</div>
+          <div class="section-label">小剧场播放开关</div>
+          <label class="check-row"><input id="theater-loop" type="checkbox" /> 循环播放（台词小剧场 & 导演剧本）</label>
+          <label class="check-row"><input id="director-ignore-target" type="checkbox" /> 无视目标（未抵达目的地也完成当前节点）</label>
+
+          <div class="section-label">人味台词小剧场（18 套加长剧本 · 自动对视+口型）</div>
           <select id="dialogue-script"></select>
           <div id="dialogue-subtitle" class="preview-status"></div>
           <div class="preview-controls">
@@ -273,7 +277,7 @@
           </div>
           <div id="dialogue-status" class="preview-status">未播放小剧场</div>
 
-          <div class="section-label">多角色导演剧本（含 6 套一键预设）</div>
+          <div class="section-label">多角色导演剧本（含 12 套加长预设）</div>
           <label class="control-label" for="director-preset">预设导演剧本</label>
           <select id="director-preset"></select>
           <div id="director-preset-sub" class="preview-status"></div>

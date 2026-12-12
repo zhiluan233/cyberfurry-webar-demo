@@ -176,7 +176,7 @@ test('sandbox builder, balls (with Gizmo pause), laser pointer, and wind fan ope
   assert.equal(atmo.isNight, true);
 });
 
-test('14 personalities, linked props, auto-assign, photo reactions, 12 dialogues, 6 director presets, and 14 minigames work', () => {
+test('14 personalities, linked props, auto-assign, photo reactions, 18 dialogues, 12 director presets, and 14 minigames work', () => {
   const scene = new THREE.Scene();
   const nature = createNatureScene();
   const a = createTestActor(scene);
@@ -184,8 +184,11 @@ test('14 personalities, linked props, auto-assign, photo reactions, 12 dialogues
   b.place(new THREE.Vector3(2, 0, 0));
 
   assert.ok(PERSONALITIES.length >= 15); // none + 14 personalities
-  assert.ok(DIALOGUE_SCRIPTS.length >= 12);
-  assert.ok(DIRECTOR_PRESETS.length >= 6);
+  assert.ok(DIALOGUE_SCRIPTS.length >= 18);
+  for (const sc of DIALOGUE_SCRIPTS) {
+    assert.ok(sc.lines.length >= 10, `dialogue ${sc.id} should be lengthened (>=10 lines), got ${sc.lines.length}`);
+  }
+  assert.ok(DIRECTOR_PRESETS.length >= 12);
   assert.ok(MINI_GAMES.length >= 14);
 
   const auto1 = pickAutoPersonality([]);
@@ -209,10 +212,11 @@ test('14 personalities, linked props, auto-assign, photo reactions, 12 dialogues
   theater.updatePhotoModeReactions(false, 1 / 60, [a], cam, () => appliedPhotoPose, (_id, p) => { appliedPhotoPose = p; });
   assert.equal(appliedPhotoPose, 'none');
 
-  // All 6 Director presets load and run
+  // All 12 Director presets load (>= 5 cues per character) and run
   const director = new DirectorTimeline();
   for (const dp of DIRECTOR_PRESETS) {
     assert.equal(director.loadPreset(dp.id, [a, b]), true, `preset ${dp.id} should load`);
+    assert.ok(director.cues.length >= 10, `preset ${dp.id} for 2 chars should have >=10 cues, got ${director.cues.length}`);
     assert.equal(director.play([a, b], () => {}, () => {}), true);
     director.update(0.05, () => {}, () => {});
     director.stop();
@@ -235,6 +239,82 @@ test('14 personalities, linked props, auto-assign, photo reactions, 12 dialogues
     for (let t = 0; t < 15; t += 1) games.update(0.05, t * 0.05, ctx, cb);
     games.stop([a, b]);
   }
+});
+
+test('theater loop playback and ignoreDestination advance plots without stalling', () => {
+  const scene = new THREE.Scene();
+  const a = createTestActor(scene);
+  const b = createTestActor(scene);
+  a.place(new THREE.Vector3(50, 0, 50)); // Intentionally far from cue waypoints
+  b.place(new THREE.Vector3(-50, 0, -50));
+
+  // 1. Dialogue loop mode
+  const theater = new PersonalityAndTheater();
+  theater.dialogueLoop = true;
+  const spokenLines = [];
+  const shortScript = {
+    title: '循环测试',
+    lines: [
+      { speakerSlot: 0, text: '第一句', mood: 'happy', durationSeconds: 0.2 },
+      { speakerSlot: 1, text: '第二句', mood: 'relaxed', durationSeconds: 0.2 },
+    ],
+  };
+  assert.equal(theater.startDialogue(shortScript, [a, b], (_sp, line) => spokenLines.push(line.text)), true);
+  for (let i = 0; i < 20; i += 1) {
+    theater.update(0.05, [a, b], new THREE.Vector3(0, 1.5, 4), [], () => null, true, (_sp, line) => spokenLines.push(line.text));
+  }
+  assert.equal(theater.dialoguePlaying, true);
+  assert.ok(spokenLines.length >= 4, `dialogueLoop should wrap around, spoke ${spokenLines.length} lines`);
+  assert.equal(spokenLines[0], '第一句');
+  assert.equal(spokenLines[2], '第一句');
+
+  // Ad-hoc single line with allowLoop=false should not loop even when dialogueLoop=true
+  theater.startDialogue({ title: '即兴', lines: [{ speakerSlot: 0, text: '只说一次', mood: 'happy', durationSeconds: 0.15 }] }, [a], undefined, false);
+  for (let i = 0; i < 10; i += 1) {
+    theater.update(0.05, [a], new THREE.Vector3(0, 1.5, 4), [], () => null, true);
+  }
+  assert.equal(theater.dialoguePlaying, false);
+
+  // 2. Director ignoreDestination + loop
+  const director = new DirectorTimeline();
+  director.addCue(a, 'walk', 'happy', 'wave', '台词A', 0.5);
+  director.addCue(a, 'run', 'happy', 'cheer', '台词B', 0.5);
+  // Move cues far from a's actual position (50, 0, 50)
+  director.cues[0].position.set(0, 0, 0);
+  director.cues[1].position.set(-10, 0, -10);
+
+  // Without ignoreDestination, character stays in move phase and never speaks
+  const spokenNormal = [];
+  director.play([a], () => {}, (_c, txt) => spokenNormal.push(txt));
+  for (let i = 0; i < 15; i += 1) {
+    director.update(0.05, () => {}, (_c, txt) => spokenNormal.push(txt));
+  }
+  assert.equal(spokenNormal.length, 0);
+
+  // Toggling ignoreDestination ON mid-playback immediately unblocks and finishes all cues!
+  director.ignoreDestination = true;
+  let finishedCount = 0;
+  for (let i = 0; i < 40; i += 1) {
+    director.update(0.05, () => {}, (_c, txt) => spokenNormal.push(txt), () => { finishedCount += 1; });
+  }
+  assert.deepEqual(spokenNormal, ['台词A', '台词B']);
+  assert.equal(finishedCount, 1);
+  assert.equal(director.playing, false);
+
+  // With loop=true and ignoreDestination=true, it replays cues continuously
+  director.loop = true;
+  const spokenLoop = [];
+  let loopFinished = 0;
+  director.play([a], () => {}, (_c, txt) => spokenLoop.push(txt));
+  for (let i = 0; i < 65; i += 1) {
+    director.update(0.05, () => {}, (_c, txt) => spokenLoop.push(txt), () => { loopFinished += 1; });
+  }
+  assert.equal(director.playing, true);
+  assert.equal(loopFinished, 0);
+  assert.ok(spokenLoop.length >= 4, `director loop should repeat cues, got ${spokenLoop.join(',')}`);
+  assert.equal(spokenLoop[0], '台词A');
+  assert.equal(spokenLoop[2], '台词A');
+  director.stop();
 });
 
 test('character inspector lists unique materials and meshes, skips attached props, and toggles visibility', () => {

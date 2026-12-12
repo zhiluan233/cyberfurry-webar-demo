@@ -1580,7 +1580,19 @@ async function bootstrap(): Promise<void> {
       sound.setAmbience((event.target as HTMLInputElement).checked, atmosphere.isNight);
     });
 
-    // TAB 4: 12 Human-like Dialogue Scripts, 6 Preset Director Scripts, 14 Mini-Games
+    // TAB 4: 18 Human-like Dialogue Scripts, 12 Preset Director Scripts, 14 Mini-Games
+    const theaterLoopToggle = element<HTMLInputElement>('theater-loop');
+    const directorIgnoreTargetToggle = element<HTMLInputElement>('director-ignore-target');
+    theaterLoopToggle.addEventListener('change', () => {
+      theater.dialogueLoop = theaterLoopToggle.checked;
+      director.loop = theaterLoopToggle.checked;
+      toast(theaterLoopToggle.checked ? '已开启小剧场循环播放' : '已关闭小剧场循环播放');
+    });
+    directorIgnoreTargetToggle.addEventListener('change', () => {
+      director.ignoreDestination = directorIgnoreTargetToggle.checked;
+      toast(directorIgnoreTargetToggle.checked ? '已开启无视目标：未抵达目的地也会继续推进剧情' : '已关闭无视目标：需抵达路点后推进剧情');
+    });
+
     const dialogueSelect = element<HTMLSelectElement>('dialogue-script');
     for (const sc of DIALOGUE_SCRIPTS) dialogueSelect.add(new Option(sc.title, sc.id));
     const updateDialogueSubtitle = () => {
@@ -1607,7 +1619,7 @@ async function bootstrap(): Promise<void> {
     const speakCustomLine = () => {
       const text = customLineInput.value.trim();
       if (!text || !activeChar().loaded) return;
-      theater.startDialogue({ title: '即兴发言', lines: [{ speakerSlot: 0, text, mood: 'happy' }] }, [activeChar()], () => sound.playSpeechBlip(1.05));
+      theater.startDialogue({ title: '即兴发言', lines: [{ speakerSlot: 0, text, mood: 'happy' }] }, [activeChar()], () => sound.playSpeechBlip(1.05), false);
       customLineInput.value = '';
     };
     element('custom-line-say').addEventListener('click', speakCustomLine);
