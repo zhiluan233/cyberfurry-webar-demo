@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#07130f" />
     <title>FurryAR SE</title>
-    <script type="module" crossorigin src="/assets/app/index-BjTuTkmz.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/app/index-0pgyGrF6.css">
+    <script type="module" crossorigin src="/assets/app/index-Bc-Xi87L.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/app/index-c-zpaK7H.css">
   </head>
   <body>
     <canvas id="stage" aria-label="WebXR Scene Session"></canvas>
@@ -366,6 +366,14 @@
           <input id="show-geometry" type="checkbox" />
           <span>显示环境碰撞网格</span>
         </label>
+        <details id="debug-materials-section" class="debug-collapsible">
+          <summary><span>材质</span><small id="debug-materials-count">0</small></summary>
+          <div id="debug-materials-list" class="debug-toggle-list"></div>
+        </details>
+        <details id="debug-meshes-section" class="debug-collapsible">
+          <summary><span>Mesh</span><small id="debug-meshes-count">0</small></summary>
+          <div id="debug-meshes-list" class="debug-toggle-list"></div>
+        </details>
         <div class="debug-stats">
           <span>平面 <b id="plane-count">0</b></span>
           <span>深度三角形 <b id="depth-count">0</b></span>

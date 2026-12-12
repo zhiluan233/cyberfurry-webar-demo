@@ -13,6 +13,7 @@ import { BallToyManager, LaserPointer, ParticlePool, SandboxBuilder } from '../s
 import { DIALOGUE_SCRIPTS, PERSONALITIES, PersonalityAndTheater, pickAutoPersonality } from '../src/personality-dialogue.ts';
 import { MINI_GAMES, MiniGameManager } from '../src/minigames.ts';
 import { DIRECTOR_PRESETS, DirectorTimeline } from '../src/studio-director.ts';
+import { collectCharacterInspection } from '../src/character-inspector.ts';
 
 const baseConfig = JSON.parse(readFileSync(new URL('../public/config/character.json', import.meta.url)));
 
@@ -234,4 +235,34 @@ test('14 personalities, linked props, auto-assign, photo reactions, 12 dialogues
     for (let t = 0; t < 15; t += 1) games.update(0.05, t * 0.05, ctx, cb);
     games.stop([a, b]);
   }
+});
+
+test('character inspector lists unique materials and meshes, skips attached props, and toggles visibility', () => {
+  const root = new THREE.Group();
+  const sharedMat = new THREE.MeshStandardMaterial({ name: 'Fur_Main' });
+  const eyeMat = new THREE.MeshStandardMaterial({ name: 'Eye_Glow' });
+  const outlineMat = new THREE.MeshStandardMaterial({ name: 'Fur_Main' });
+  outlineMat.isOutline = true;
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(), [sharedMat, outlineMat]);
+  body.name = 'BodyMesh';
+  const head = new THREE.Mesh(new THREE.BoxGeometry(), [sharedMat, eyeMat]);
+  head.name = 'HeadMesh';
+  const unnamed = new THREE.Mesh(new THREE.BoxGeometry(), eyeMat);
+  const propPivot = new THREE.Group();
+  propPivot.name = 'prop-basis:hero-sword';
+  const swordMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'SwordBlade' }));
+  propPivot.add(swordMesh);
+  root.add(body, head, unnamed, propPivot);
+
+  const info = collectCharacterInspection(root);
+  assert.equal(info.meshes.length, 3);
+  assert.deepEqual(info.meshes.map(m => m.label), ['BodyMesh', 'HeadMesh', 'Mesh #3']);
+  assert.equal(info.materials.length, 3);
+  assert.deepEqual(info.materials.map(m => m.label), ['Fur_Main', 'Fur_Main (描边)', 'Eye_Glow']);
+
+  info.materials[0].material.visible = false;
+  assert.equal(sharedMat.visible, false);
+  info.meshes[0].mesh.visible = false;
+  assert.equal(body.visible, false);
 });

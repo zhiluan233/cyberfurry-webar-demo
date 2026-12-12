@@ -22,6 +22,7 @@ import { DIALOGUE_SCRIPTS, PERSONALITIES, PersonalityAndTheater, pickAutoPersona
 import { MINI_GAMES, MiniGameManager, type MiniGameCallbacks, type MiniGameContext, type MiniGameId } from './minigames';
 import { DIRECTOR_PRESETS, DirectorTimeline, PhotoStudioController, type CinematicMode } from './studio-director';
 import { WebcamTracker } from './webcam-tracker';
+import { collectCharacterInspection } from './character-inspector';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 
 type InteractMode = 'normal' | 'follow-leader' | 'chase-ball' | 'chase-laser';
@@ -799,6 +800,7 @@ async function bootstrap(): Promise<void> {
     updateModelControls();
     updatePreviewControls();
     updateMaterialStatus();
+    updateDebugInspector();
     updateGizmo();
     syncPropButtons();
     syncPropOffsetUI();
@@ -2072,6 +2074,80 @@ async function bootstrap(): Promise<void> {
     element('material-status').textContent = c.hasVRM
       ? (c.shadeCompatibility ? '兼容修复已开启' : '使用原始材质') + ' · ' + c.repairedMaterialCount + ' 个缺失阴影贴图材质'
       : c.loaded ? '开发测试角色材质' : '尚未载入角色';
+  }
+
+  function updateDebugInspector(): void {
+    const c = activeChar();
+    const materialsList = element('debug-materials-list');
+    const meshesList = element('debug-meshes-list');
+    const materialsCount = element('debug-materials-count');
+    const meshesCount = element('debug-meshes-count');
+    materialsList.replaceChildren();
+    meshesList.replaceChildren();
+
+    if (!c.loaded) {
+      materialsCount.textContent = '0';
+      meshesCount.textContent = '0';
+      for (const container of [materialsList, meshesList]) {
+        const empty = document.createElement('div');
+        empty.className = 'debug-toggle-empty';
+        empty.textContent = '尚未载入角色';
+        container.append(empty);
+      }
+      return;
+    }
+
+    const { materials, meshes } = collectCharacterInspection(c.getVisualRoot());
+    materialsCount.textContent = String(materials.length);
+    meshesCount.textContent = String(meshes.length);
+
+    const appendRow = (
+      container: HTMLElement,
+      labelText: string,
+      initialVisible: boolean,
+      onToggle: (visible: boolean) => void,
+    ) => {
+      const row = document.createElement('label');
+      row.className = 'debug-toggle-row';
+      const name = document.createElement('span');
+      name.textContent = labelText;
+      name.title = labelText;
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.className = 'toggle-switch';
+      toggle.setAttribute('role', 'switch');
+      toggle.checked = initialVisible;
+      toggle.setAttribute('aria-label', `显示或隐藏 ${labelText}`);
+      toggle.addEventListener('change', () => onToggle(toggle.checked));
+      row.append(name, toggle);
+      container.append(row);
+    };
+
+    if (!materials.length) {
+      const empty = document.createElement('div');
+      empty.className = 'debug-toggle-empty';
+      empty.textContent = '当前角色没有材质球';
+      materialsList.append(empty);
+    } else {
+      for (const item of materials) {
+        appendRow(materialsList, item.label, item.material.visible, visible => {
+          item.material.visible = visible;
+        });
+      }
+    }
+
+    if (!meshes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'debug-toggle-empty';
+      empty.textContent = '当前角色没有 Mesh';
+      meshesList.append(empty);
+    } else {
+      for (const item of meshes) {
+        appendRow(meshesList, item.label, item.mesh.visible, visible => {
+          item.mesh.visible = visible;
+        });
+      }
+    }
   }
 
   function updateStyleDescription(): void {
