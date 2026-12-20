@@ -3,6 +3,20 @@ import type * as THREE from 'three';
 export type MotionState = 'idle' | 'walk' | 'jump';
 export type MovementMode = import('./behaviors').BehaviorMode;
 
+export interface AnimationClipConfig {
+  url: string;
+  loop: boolean;
+  fadeSeconds: number;
+  label?: string;
+  description?: string;
+  speedScale?: number;
+  playbackRate?: number;
+  moveSpeedMultiplier?: number;
+  rootmotion?: boolean;
+  rootMotion?: boolean;
+  locomotion?: boolean;
+}
+
 export interface DemoConfig {
   character: {
     visualHeightMeters: number;
@@ -19,11 +33,7 @@ export interface DemoConfig {
       heightMeters: number;
     };
   };
-  animations: Record<MotionState, {
-    url: string;
-    loop: boolean;
-    fadeSeconds: number;
-  }>;
+  animations: Record<string, AnimationClipConfig>;
   environment: {
     occlusion: boolean;
     planeDetection: boolean;

@@ -5,7 +5,12 @@ import { loadConfig } from './config';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BEHAVIORS } from './behaviors';
-import { LOCOMOTION_STYLES, type LocomotionStyle } from './locomotion';
+import {
+  LOCOMOTION_STYLES,
+  getAllLocomotionDefinitions,
+  getDefaultVrmaLocomotionStyle,
+  type LocomotionStyle,
+} from './locomotion';
 import type { NavigationMode } from './navigation';
 import { createNatureScene, type BenchSpot, type MovableItem, type SurfaceType } from './nature-scene';
 import { createThemedMap, MAP_LIST, type MapId, type ThemedMapResult } from './themed-maps';
@@ -103,6 +108,10 @@ function toast(message: string, error = false): void {
 
 async function bootstrap(): Promise<void> {
   const config = await loadConfig();
+  const locomotionOptions = getAllLocomotionDefinitions(config.animations);
+  const defaultLocomotionStyle = getDefaultVrmaLocomotionStyle(config.animations);
+  const findLocomotionDef = (id: LocomotionStyle) =>
+    locomotionOptions.find(item => item.id === id) ?? LOCOMOTION_STYLES.find(item => item.id === id);
   const scene = new THREE.Scene();
 
   const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.03, 95);
@@ -585,7 +594,7 @@ async function bootstrap(): Promise<void> {
             }
           } else if (slot.autoGaitApplied) {
             const p = theater.getPersonality(char.id);
-            char.setLocomotion(p !== 'none' ? theater.getSpec(p).defaultGait : 'walk');
+            char.setLocomotion(p !== 'none' ? theater.getSpec(p).defaultGait : defaultLocomotionStyle);
             slot.autoGaitApplied = false;
             if (i === activeSlotIndex) { styleSelect.value = char.locomotionStyle; updateStyleDescription(); }
           }
@@ -721,7 +730,9 @@ async function bootstrap(): Promise<void> {
     if (slot.interactMode === 'chase-ball') {
       const ball = balls.getNearestBall(char.position);
       if (ball) {
-        if (char.locomotionStyle === 'default' || char.locomotionStyle === 'walk') char.setLocomotion('run');
+        if (char.locomotionStyle === 'default' || char.locomotionStyle === 'walk' || char.locomotionStyle === 'vrma:walk') {
+          char.setLocomotion(config.animations.run ? 'vrma:run' : 'run');
+        }
         char.externalGoal = ball.clone();
         char.externalStopDistance = 0.14;
         char.externalActivity = '追球玩耍 ⚽';
@@ -885,7 +896,8 @@ async function bootstrap(): Promise<void> {
 
   function setupMovementInterface(): void {
     for (const item of BEHAVIORS) behaviorSelect.add(new Option(item.label, item.id));
-    for (const item of LOCOMOTION_STYLES) styleSelect.add(new Option(item.label, item.id));
+    for (const item of locomotionOptions) styleSelect.add(new Option(item.label, item.id));
+    styleSelect.value = activeChar().locomotionStyle;
     for (const item of nature.stations) stationSelect.add(new Option(item.label, item.id));
     for (const item of PERSONALITIES) personalitySelect.add(new Option(item.label, item.id));
     updateBehaviorDescription(); updateStyleDescription(); updateStationDescription();
@@ -2163,7 +2175,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function updateStyleDescription(): void {
-    element('locomotion-description').textContent = LOCOMOTION_STYLES.find(item => item.id === styleSelect.value)?.description ?? '';
+    element('locomotion-description').textContent = findLocomotionDef(styleSelect.value as LocomotionStyle)?.description ?? '';
   }
   function updateBehaviorDescription(): void {
     element('behavior-description').textContent = BEHAVIORS.find(item => item.id === behaviorSelect.value)?.description ?? '';
@@ -2631,9 +2643,15 @@ async function bootstrap(): Promise<void> {
       : '尚未载入角色';
     planeCount.textContent = String(xrEnvironment.planeCount);
     depthCount.textContent = String(xrEnvironment.depthTriangleCount);
-    motionState.textContent = c.motionState === 'walk' ? (LOCOMOTION_STYLES.find(s => s.id === c.locomotionStyle)?.label ?? 'walk') : c.motionState;
+    motionState.textContent = c.motionState === 'walk' ? (findLocomotionDef(c.locomotionStyle)?.label ?? 'walk') : c.motionState;
     behaviorSelect.value = c.mode;
-    element('task-status').textContent = c.activity + ' · ' + (config.character.moveSpeedMetersPerSecond === 0 ? '速度为 0，运动暂停' : c.navigator.status);
+    element('task-status').textContent = c.activity + ' · ' + (
+      c.isRootMotionActive
+        ? `根位移驱动 · ${c.navigator.status}`
+        : config.character.moveSpeedMetersPerSecond === 0
+          ? '速度为 0，运动暂停'
+          : c.navigator.status
+    );
     element('tour-stations').textContent = tour ? '停止巡展' : '全部巡展';
     if (renderer.xr.isPresenting) {
       depthBadge.textContent = xrEnvironment.depthAvailable ? '实时深度启用' : '平面碰撞模式';

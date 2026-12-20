@@ -41,7 +41,7 @@ test('the default preset plays configured clips and natural walking uses the pro
   const clip = new THREE.AnimationClip('configured walk', 1, [new THREE.VectorKeyframeTrack('hips.position', [0], positions)]);
   const action = mixer.clipAction(clip);
   character.actions.walk = action;
-  assert.equal(character.locomotionStyle, 'default');
+  assert.equal(character.locomotionStyle, 'vrma:walk');
   character.joystick.set(1, 0);
   tick(s, 60);
   assert.ok(action.isRunning());

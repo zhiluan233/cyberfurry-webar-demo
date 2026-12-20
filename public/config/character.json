@@ -16,19 +16,35 @@
   },
   "animations": {
     "idle": {
-      "url": "/assets/animation/idle.vrma",
+      "url": "./assets/animation/idle.vrma",
       "loop": true,
-      "fadeSeconds": 0.25
+      "fadeSeconds": 0.25,
+      "speedScale": 1.0,
+      "rootmotion": false
     },
     "walk": {
-      "url": "/assets/animation/walk.vrma",
+      "label": "VRMA 走",
+      "url": "./assets/animation/walk_liuan.vrma",
       "loop": true,
-      "fadeSeconds": 0.18
+      "fadeSeconds": 0.18,
+      "speedScale": 1.0,
+      "rootmotion": false
+    },
+    "run": {
+      "label": "VRMA 跑",
+      "url": "./assets/animation/run.vrma",
+      "loop": true,
+      "fadeSeconds": 0.16,
+      "speedScale": 1.0,
+      "moveSpeedMultiplier": 1.65,
+      "rootmotion": false
     },
     "jump": {
-      "url": "/assets/animation/jump.vrma",
+      "url": "./assets/animation/jump.vrma",
       "loop": false,
-      "fadeSeconds": 0.1
+      "fadeSeconds": 0.1,
+      "speedScale": 1.0,
+      "rootmotion": false
     }
   },
   "environment": {

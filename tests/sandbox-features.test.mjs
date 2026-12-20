@@ -14,6 +14,11 @@ import { DIALOGUE_SCRIPTS, PERSONALITIES, PersonalityAndTheater, pickAutoPersona
 import { MINI_GAMES, MiniGameManager } from '../src/minigames.ts';
 import { DIRECTOR_PRESETS, DirectorTimeline } from '../src/studio-director.ts';
 import { collectCharacterInspection } from '../src/character-inspector.ts';
+import {
+  getAllLocomotionDefinitions,
+  getConfiguredVrmaLocomotionKeys,
+  getDefaultVrmaLocomotionStyle,
+} from '../src/locomotion.ts';
 
 const baseConfig = JSON.parse(readFileSync(new URL('../public/config/character.json', import.meta.url)));
 
@@ -345,4 +350,143 @@ test('character inspector lists unique materials and meshes, skips attached prop
   assert.equal(sharedMat.visible, false);
   info.meshes[0].mesh.visible = false;
   assert.equal(body.visible, false);
+});
+
+test('config uses relative ./ paths and exposes dynamic VRMA locomotion options excluding idle', () => {
+  assert.ok(baseConfig.animations.idle.url.startsWith('./assets/'));
+  assert.equal(baseConfig.animations.walk.url, './assets/animation/walk_liuan.vrma');
+  assert.ok(baseConfig.animations.run.url.startsWith('./assets/'));
+  assert.ok(baseConfig.animations.jump.url.startsWith('./assets/'));
+
+  const keys = getConfiguredVrmaLocomotionKeys(baseConfig.animations);
+  assert.equal(keys.includes('idle'), false);
+  assert.equal(keys.includes('jump'), false);
+  assert.ok(keys.includes('walk'));
+  assert.ok(keys.includes('run'));
+  assert.equal(getDefaultVrmaLocomotionStyle(baseConfig.animations), 'vrma:walk');
+
+  // Arbitrary extra VRMA animations in config.animations appear automatically
+  const extended = structuredClone(baseConfig.animations);
+  extended.dash_custom = {
+    label: 'VRMA 疾行',
+    url: './assets/animation/dash.vrma',
+    loop: true,
+    fadeSeconds: 0.12,
+    speedScale: 1.35,
+    rootmotion: true,
+  };
+  const allDefs = getAllLocomotionDefinitions(extended);
+  assert.equal(allDefs[0].id, 'vrma:walk');
+  assert.equal(allDefs[1].id, 'vrma:run');
+  assert.equal(allDefs[2].id, 'vrma:dash_custom');
+  assert.equal(allDefs[2].label, 'VRMA 疾行');
+  assert.ok(allDefs[2].description.includes('1.35×'));
+  assert.ok(allDefs[2].description.includes('根位移驱动'));
+  assert.equal(allDefs.some(d => d.id === 'default'), false);
+});
+
+test('VRMA locomotion supports multiple configured clips, speedScale, and rootmotion shielding moveSpeed', () => {
+  const scene = new THREE.Scene();
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(80, 0.2, 80), new THREE.MeshBasicMaterial());
+  floor.position.y = -0.1;
+  floor.updateMatrixWorld(true);
+  const world = { meshes: [floor] };
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.65, 5);
+
+  const cfg = structuredClone(baseConfig);
+  cfg.animations.walk.speedScale = 1.4;
+  cfg.animations.walk.rootmotion = false;
+  cfg.animations.run.speedScale = 1.25;
+  cfg.animations.run.rootmotion = true;
+  cfg.animations.run.fadeSeconds = 0;
+
+  const actor = new CharacterController(scene, cfg, () => {});
+  actor.useDemoCharacter(createDemoCharacter);
+  actor.place(new THREE.Vector3(0, 0, 0));
+  actor.position.set(0, 0, 0);
+  actor.grounded = true;
+
+  const rig = actor.getVisualRoot();
+  const hips = actor.getBone('hips');
+  const restHipY = hips.position.y;
+  const mixer = new THREE.AnimationMixer(rig);
+  actor.mixer = mixer;
+
+  // Register non-rootmotion walk clip with speedScale=1.4
+  const walkClip = new THREE.AnimationClip('walk', 1.0, [
+    new THREE.VectorKeyframeTrack('hips.position', [0, 1], [0, restHipY, 0, 0, restHipY + 0.05, 0]),
+  ]);
+  const walkAction = actor.registerAnimationClip('walk', walkClip, cfg.animations.walk);
+
+  // Register rootmotion run clip moving +2.0m in local Z over 1.0s (looping), with vertical bob +0.08m
+  const rigScale = rig.scale.y;
+  const runClip = new THREE.AnimationClip('run', 1.0, [
+    new THREE.VectorKeyframeTrack('hips.position', [0, 0.5, 1.0], [
+      0, restHipY, 0,
+      0, restHipY + 0.08, 1.0 / rigScale,
+      0, restHipY, 2.0 / rigScale,
+    ]),
+  ]);
+  const runAction = actor.registerAnimationClip('run', runClip, cfg.animations.run);
+  assert.ok(walkAction && runAction);
+
+  // 1. Default VRMA walk plays walkAction with configured speedScale=1.4 at default 1.1 m/s
+  assert.equal(actor.locomotionStyle, 'vrma:walk');
+  assert.equal(actor.isRootMotionActive, false);
+  actor.joystick.set(0, -1); // Move toward -Z (camera looks toward -Z)
+  actor.update(1 / 60, camera, null, world);
+  assert.equal(walkAction.isRunning(), true);
+  assert.ok(Math.abs(walkAction.getEffectiveTimeScale() - 1.4) < 1e-6);
+
+  // 2. Switch to rootmotion VRMA run -> shields built-in moveSpeed completely (even when moveSpeed=0 or 9.0!)
+  actor.setLocomotion('vrma:run');
+  assert.equal(actor.isRootMotionActive, true);
+  // Pre-align facing toward -Z (yaw = PI) so straight rootmotion distance is directly measurable
+  actor.position.set(0, 0, 0);
+  actor.root.rotation.y = Math.PI;
+  actor.joystick.set(0, -1);
+
+  // Test with built-in moveSpeed = 0 (must STILL move purely from root motion at 2.0 m/s * speedScale 1.25 = 2.5 m/s!)
+  cfg.character.moveSpeedMetersPerSecond = 0;
+  for (let i = 0; i < 120; i += 1) { // 2.0 seconds -> 2.5 full clip loops!
+    actor.update(1 / 60, camera, null, world);
+  }
+  const distAtZeroSpeed = Math.abs(actor.position.z);
+  // Expected: 2.0s * 1.25 speedScale * 2.0m/cycle = 5.0m (no snap-back across loop boundaries!)
+  assert.ok(Math.abs(distAtZeroSpeed - 5.0) < 0.08, `rootmotion with moveSpeed=0 should travel ~5.0m across loops, got ${distAtZeroSpeed}`);
+  // Hips XZ in local rig stays pinned at 0 (stripped from clip) so no double translation!
+  assert.ok(Math.abs(hips.position.x) < 1e-5 && Math.abs(hips.position.z) < 1e-5);
+
+  // Test with built-in moveSpeed = 9.0 -> MUST travel the EXACT same ~5.0m (built-in speed shielded!)
+  actor.position.set(0, 0, 0);
+  actor.root.rotation.y = Math.PI;
+  cfg.character.moveSpeedMetersPerSecond = 9.0;
+  for (let i = 0; i < 120; i += 1) {
+    actor.update(1 / 60, camera, null, world);
+  }
+  const distAtHighSpeed = Math.abs(actor.position.z);
+  assert.ok(Math.abs(distAtHighSpeed - 5.0) < 0.08, `rootmotion with moveSpeed=9.0 should still travel ~5.0m, got ${distAtHighSpeed}`);
+
+  // 3. Root motion respects wall collisions
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(6, 3, 0.3), new THREE.MeshBasicMaterial());
+  wall.position.set(0, 1.5, -1.0);
+  wall.updateMatrixWorld(true);
+  world.meshes.push(wall);
+  actor.position.set(0, 0, 0);
+  actor.root.rotation.y = Math.PI;
+  for (let i = 0; i < 60; i += 1) {
+    actor.update(1 / 60, camera, null, world);
+  }
+  assert.ok(actor.position.z > -0.95, `rootmotion should be stopped by wall at z=-1, got z=${actor.position.z}`);
+
+  // 4. Root motion freezes cleanly during Gizmo manipulation without teleporting on release
+  actor.beginManipulation();
+  actor.position.set(5, 0, 5);
+  for (let i = 0; i < 30; i += 1) {
+    actor.update(1 / 60, camera, null, world);
+  }
+  assert.deepEqual(actor.position.toArray(), [5, 0, 5]);
+  actor.endManipulation();
+  actor.dispose();
 });

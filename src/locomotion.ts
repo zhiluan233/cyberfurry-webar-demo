@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
+import type { AnimationClipConfig } from './app-types';
 
-export type LocomotionStyle =
+export type ProceduralLocomotionStyle =
   | 'default' | 'walk' | 'run' | 'sprint' | 'sneak' | 'crouch' | 'crawl' | 'ladder'
   | 'stairs-up' | 'stairs-down' | 'backward' | 'strafe-left' | 'strafe-right'
   | 'hop' | 'swim' | 'balance' | 'march' | 'tiptoe' | 'wade' | 'skate' | 'limping' | 'dance'
   | 'hero-stride' | 'skip' | 'catwalk' | 'drowsy' | 'float-gliding' | 'swagger';
+
+export type VrmaLocomotionStyle = `vrma:${string}`;
+export type LocomotionStyle = ProceduralLocomotionStyle | VrmaLocomotionStyle;
 
 export interface LocomotionDefinition {
   id: LocomotionStyle;
@@ -45,6 +49,108 @@ export const LOCOMOTION_STYLES: readonly LocomotionDefinition[] = [
   { id: 'float-gliding', label: '轻盈小碎步', description: '前脚掌轻盈滑步、双臂舒展微扬，如天使般飘逸。', speedMultiplier: 0.88, capsuleScale: 1 },
   { id: 'swagger', label: '整活摇摆步', description: '夸张肩部律动、俏皮晃头与弹性迈步，气场拉满。', speedMultiplier: 0.92, capsuleScale: 1 },
 ];
+
+const VRMA_DEFAULT_LABELS: Record<string, string> = {
+  walk: 'VRMA 走',
+  run: 'VRMA 跑',
+  sprint: 'VRMA 冲刺',
+  sneak: 'VRMA 潜行',
+  crouch: 'VRMA 蹲行',
+  crawl: 'VRMA 爬行',
+  dance: 'VRMA 律动',
+  skip: 'VRMA 蹦跳',
+  catwalk: 'VRMA 猫步',
+  hop: 'VRMA 跳行',
+};
+
+export function isVrmaLocomotionStyle(style: LocomotionStyle): style is VrmaLocomotionStyle {
+  return style.startsWith('vrma:');
+}
+
+export function isAnimationRootMotion(cfg: AnimationClipConfig | undefined): boolean {
+  return Boolean(cfg?.rootmotion ?? cfg?.rootMotion ?? false);
+}
+
+export function getAnimationSpeedScale(cfg: AnimationClipConfig | undefined): number {
+  const raw = cfg?.speedScale ?? cfg?.playbackRate ?? 1;
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, raw) : 1;
+}
+
+export function getConfiguredVrmaLocomotionKeys(animations?: Record<string, AnimationClipConfig>): string[] {
+  if (!animations) return [];
+  const keys: string[] = [];
+  for (const [key, cfg] of Object.entries(animations)) {
+    if (!cfg || !cfg.url) continue;
+    if (key === 'idle') continue;
+    if (key === 'jump' && cfg.locomotion !== true) continue;
+    if (cfg.locomotion === false) continue;
+    keys.push(key);
+  }
+  return keys;
+}
+
+export function getAnimationMoveSpeedMultiplier(key: string, cfg: AnimationClipConfig | undefined): number {
+  if (typeof cfg?.moveSpeedMultiplier === 'number' && Number.isFinite(cfg.moveSpeedMultiplier)) {
+    return Math.max(0, cfg.moveSpeedMultiplier);
+  }
+  return LOCOMOTION_STYLES.find(s => s.id === key)?.speedMultiplier ?? 1;
+}
+
+export function getVrmaAnimationKey(style: LocomotionStyle, animations?: Record<string, AnimationClipConfig>): string | null {
+  if (isVrmaLocomotionStyle(style)) return style.slice(5);
+  if (style === 'default') {
+    const keys = getConfiguredVrmaLocomotionKeys(animations);
+    if (keys.includes('walk')) return 'walk';
+    return keys[0] ?? 'walk';
+  }
+  return null;
+}
+
+export function getDefaultVrmaLocomotionStyle(animations?: Record<string, AnimationClipConfig>): LocomotionStyle {
+  const keys = getConfiguredVrmaLocomotionKeys(animations);
+  if (keys.includes('walk')) return 'vrma:walk';
+  if (keys.length > 0) return `vrma:${keys[0]}`;
+  return 'default';
+}
+
+export function getVrmaLocomotionDefinitions(animations?: Record<string, AnimationClipConfig>): LocomotionDefinition[] {
+  const keys = getConfiguredVrmaLocomotionKeys(animations);
+  return keys.map(key => {
+    const cfg = animations![key];
+    const speedScale = getAnimationSpeedScale(cfg);
+    const rootMotion = isAnimationRootMotion(cfg);
+    const label = cfg.label?.trim() || VRMA_DEFAULT_LABELS[key] || `VRMA ${key}`;
+    const descParts = [`播放配置的 VRMA 动作（${key}），倍速 ${speedScale.toFixed(2).replace(/\.00$/, '')}×`];
+    if (rootMotion) descParts.push('根位移驱动（屏蔽内置移速）');
+    const description = cfg.description?.trim() || `${descParts.join(' · ')}。`;
+    const matchedProcedural = LOCOMOTION_STYLES.find(s => s.id === key);
+    return {
+      id: `vrma:${key}` as LocomotionStyle,
+      label,
+      description,
+      speedMultiplier: getAnimationMoveSpeedMultiplier(key, cfg),
+      capsuleScale: matchedProcedural?.capsuleScale ?? 1,
+    };
+  });
+}
+
+export function getAllLocomotionDefinitions(animations?: Record<string, AnimationClipConfig>): LocomotionDefinition[] {
+  const vrmaDefs = getVrmaLocomotionDefinitions(animations);
+  if (vrmaDefs.length > 0) {
+    return [...vrmaDefs, ...LOCOMOTION_STYLES.filter(s => s.id !== 'default')];
+  }
+  return [...LOCOMOTION_STYLES];
+}
+
+export function resolveProceduralFallbackStyle(requestedStyle: LocomotionStyle): ProceduralLocomotionStyle {
+  if (requestedStyle === 'default') return 'walk';
+  if (isVrmaLocomotionStyle(requestedStyle)) {
+    const key = requestedStyle.slice(5);
+    const matched = LOCOMOTION_STYLES.find(s => s.id === key && s.id !== 'default');
+    return (matched?.id as ProceduralLocomotionStyle | undefined) ?? 'walk';
+  }
+  return requestedStyle;
+}
 
 const BONE_NAMES: VRMHumanBoneName[] = [
   'hips', 'spine', 'chest', 'upperChest', 'neck', 'head',
@@ -253,7 +359,7 @@ export class ProceduralLocomotion {
   update(deltaSeconds: number, requestedStyle: LocomotionStyle, moving: boolean, grounded: boolean, speed: number, bounceEnabled = false): void {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) return;
     this.restoreFootIK();
-    const style = requestedStyle === 'default' ? 'walk' : requestedStyle;
+    const style = resolveProceduralFallbackStyle(requestedStyle);
     const delta = Math.min(deltaSeconds, 0.05);
     this.styleAge = style === this.previousStyle && grounded ? this.styleAge + delta : 0;
     this.previousStyle = style;

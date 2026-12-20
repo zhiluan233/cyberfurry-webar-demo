@@ -9,9 +9,20 @@ import {
 } from '@pixiv/three-vrm-animation';
 import { Navigator, type NavigationMode } from './navigation';
 import { BehaviorPlanner } from './behaviors';
-import { ProceduralLocomotion, LOCOMOTION_STYLES, type FootSurface, type FootSupport, type LocomotionStyle } from './locomotion';
+import {
+  ProceduralLocomotion,
+  LOCOMOTION_STYLES,
+  getAnimationMoveSpeedMultiplier,
+  getAnimationSpeedScale,
+  getDefaultVrmaLocomotionStyle,
+  getVrmaAnimationKey,
+  isAnimationRootMotion,
+  type FootSurface,
+  type FootSupport,
+  type LocomotionStyle,
+} from './locomotion';
 import { setLegacyShadeCompatibility } from './material-compat';
-import type { CollisionWorld, DemoConfig, MotionState, MovementMode } from './app-types';
+import type { AnimationClipConfig, CollisionWorld, DemoConfig, MotionState, MovementMode } from './app-types';
 import { ArmSpread } from './arm-spread';
 import { ExpressionPreview } from './expression-preview';
 import { FIRST_PERSON_LAYER, THIRD_PERSON_LAYER } from './preview-camera';
@@ -38,6 +49,111 @@ const scratchWindTotal = new THREE.Vector3();
 const scratchHeadPos = new THREE.Vector3();
 const scratchLookLocal = new THREE.Vector3();
 const scratchFootPos = new THREE.Vector3();
+const scratchRootLocal = new THREE.Vector3();
+const scratchRootWorld = new THREE.Vector3();
+const scratchRootDir = new THREE.Vector3();
+const scratchInvRoot = new THREE.Matrix4();
+const scratchRelMatrix = new THREE.Matrix4();
+
+interface RootMotionData {
+  duration: number;
+  interpolant: THREE.Interpolant;
+  hipsParent: THREE.Object3D | null;
+}
+
+function extractRootMotion(clip: THREE.AnimationClip, hipsBone: THREE.Object3D | null): RootMotionData | null {
+  const targetTrackName = hipsBone ? `${hipsBone.name}.position` : null;
+  let track = clip.tracks.find(
+    t => t instanceof THREE.VectorKeyframeTrack && targetTrackName !== null && t.name === targetTrackName,
+  ) as THREE.VectorKeyframeTrack | undefined;
+  if (!track) {
+    track = clip.tracks.find(
+      t => t instanceof THREE.VectorKeyframeTrack && /(^|\.)hips\.position$/i.test(t.name),
+    ) as THREE.VectorKeyframeTrack | undefined;
+  }
+  if (!track || track.times.length < 1 || track.values.length < 3) return null;
+
+  const originalTrack = track.clone();
+  const mode = originalTrack.getInterpolation();
+  const resultBuffer = new Float32Array(3);
+  const interpolant: THREE.Interpolant = mode === THREE.InterpolateDiscrete
+    ? new THREE.DiscreteInterpolant(originalTrack.times, originalTrack.values, 3, resultBuffer)
+    : mode === THREE.InterpolateSmooth
+      ? new THREE.CubicInterpolant(originalTrack.times, originalTrack.values, 3, resultBuffer)
+      : new THREE.LinearInterpolant(originalTrack.times, originalTrack.values, 3, resultBuffer);
+
+  // Keep vertical hips motion (Y) in the played clip while stripping horizontal root travel (X/Z)
+  // so the character root moves cleanly without double translation or cross-fade snap-back.
+  const x0 = track.values[0];
+  const z0 = track.values[2];
+  for (let i = 0; i < track.values.length; i += 3) {
+    track.values[i] = x0;
+    track.values[i + 2] = z0;
+  }
+
+  return {
+    duration: clip.duration,
+    interpolant,
+    hipsParent: hipsBone?.parent ?? null,
+  };
+}
+
+function sampleRootMotionDelta(
+  rm: RootMotionData,
+  fromTime: number,
+  dtClip: number,
+  looping: boolean,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const duration = rm.duration;
+  if (!Number.isFinite(duration) || duration <= 1e-6 || !Number.isFinite(dtClip) || Math.abs(dtClip) < 1e-9) {
+    return out.set(0, 0, 0);
+  }
+  const evalXZ = (t: number): [number, number] => {
+    const res = rm.interpolant.evaluate(THREE.MathUtils.clamp(t, 0, duration));
+    return [res[0], res[2]];
+  };
+
+  const t0 = THREE.MathUtils.clamp(fromTime, 0, duration);
+  const tEnd = t0 + dtClip;
+
+  if (dtClip >= 0) {
+    if (!looping || tEnd <= duration) {
+      const [x0, z0] = evalXZ(t0);
+      const [x1, z1] = evalXZ(Math.min(tEnd, duration));
+      return out.set(x1 - x0, 0, z1 - z0);
+    }
+    const wraps = Math.floor(tEnd / duration);
+    const tRem = tEnd - wraps * duration;
+    const [sx, sz] = evalXZ(0);
+    const [ex, ez] = evalXZ(duration);
+    const [x0, z0] = evalXZ(t0);
+    const [xr, zr] = evalXZ(tRem);
+    return out.set(
+      (ex - x0) + (wraps - 1) * (ex - sx) + (xr - sx),
+      0,
+      (ez - z0) + (wraps - 1) * (ez - sz) + (zr - sz),
+    );
+  }
+
+  // Reverse playback (negative dtClip)
+  if (!looping || tEnd >= 0) {
+    const [x0, z0] = evalXZ(t0);
+    const [x1, z1] = evalXZ(Math.max(tEnd, 0));
+    return out.set(x1 - x0, 0, z1 - z0);
+  }
+  const wraps = Math.floor(-tEnd / duration) + 1;
+  const tRem = tEnd + wraps * duration;
+  const [sx, sz] = evalXZ(0);
+  const [ex, ez] = evalXZ(duration);
+  const [x0, z0] = evalXZ(t0);
+  const [xr, zr] = evalXZ(tRem);
+  return out.set(
+    (sx - x0) + (wraps - 1) * (sx - ex) + (xr - ex),
+    0,
+    (sz - z0) + (wraps - 1) * (sz - ez) + (zr - ez),
+  );
+}
 
 const REACTION_CANDIDATES: Record<ReactionKind, readonly string[]> = {
   headpat: ['happy', 'joy', 'fun', 'relaxed'],
@@ -104,8 +220,12 @@ export class CharacterController {
   private vrm: VRM | null = null;
   private expressionPreview: ExpressionPreview | null = null;
   private mixer: THREE.AnimationMixer | null = null;
-  private actions: Partial<Record<MotionState, THREE.AnimationAction>> = {};
+  private actions: Record<string, THREE.AnimationAction> = {};
+  private rootMotions = new Map<string, RootMotionData>();
   private currentAction: THREE.AnimationAction | null = null;
+  private currentActionKey: string | null = null;
+  private rootMotionPrevAction: THREE.AnimationAction | null = null;
+  private rootMotionPrevTime = 0;
   private previewAction: THREE.AnimationAction | null = null;
   previewFileName: string | null = null;
   private velocityY = 0;
@@ -117,6 +237,7 @@ export class CharacterController {
     readonly config: DemoConfig,
     private readonly toast: Toast,
   ) {
+    this.locomotionStyle = getDefaultVrmaLocomotionStyle(config.animations);
     this.root.name = `VRM character root (${this.id})`;
     this.root.userData.characterId = this.id;
     this.scene.add(this.root);
@@ -131,8 +252,14 @@ export class CharacterController {
   get expressions(): ExpressionPreview | null { return this.loaded ? this.expressionPreview : null; }
   get navigationMode(): NavigationMode { return this.navigator.mode; }
   get routeActive(): boolean { return this.route !== null; }
+  get isRootMotionActive(): boolean {
+    const key = this.getSelectedLocomotionAnimationKey();
+    if (!key) return false;
+    return isAnimationRootMotion(this.config.animations[key]) && Boolean(this.actions[key]);
+  }
   get effectiveHeight(): number {
-    const scale = LOCOMOTION_STYLES.find(style => style.id === this.locomotionStyle)?.capsuleScale ?? 1;
+    const lookupId = this.getSelectedLocomotionAnimationKey() ?? this.locomotionStyle;
+    const scale = LOCOMOTION_STYLES.find(style => style.id === lookupId)?.capsuleScale ?? 1;
     return Math.max(this.capsuleRadius * 2.05, this.capsuleHeight * scale);
   }
   get previewing(): boolean { return this.previewAction !== null; }
@@ -277,7 +404,11 @@ export class CharacterController {
       this.root.add(nextVrm.scene);
       this.mixer = new THREE.AnimationMixer(nextVrm.scene);
       this.actions = {};
+      this.rootMotions.clear();
       this.currentAction = null;
+      this.currentActionKey = null;
+      this.rootMotionPrevAction = null;
+      this.rootMotionPrevTime = 0;
       this.initializePose(name => nextVrm.humanoid.getNormalizedBoneNode(name), contacts.feet);
       this.procedural?.configureCrawlContacts(contacts.crawl);
       await this.loadAnimations(nextVrm);
@@ -353,7 +484,7 @@ export class CharacterController {
     this.mixer?.stopAllAction();
     if (this.vrm) { this.root.remove(this.vrm.scene); VRMUtils.deepDispose(this.vrm.scene); }
     if (this.demoScene) { this.root.remove(this.demoScene); VRMUtils.deepDispose(this.demoScene); }
-    this.vrm = null; this.expressionPreview = null; this.mixer = null; this.actions = {}; this.currentAction = null;
+    this.vrm = null; this.expressionPreview = null; this.mixer = null; this.actions = {}; this.rootMotions.clear(); this.currentAction = null; this.currentActionKey = null; this.rootMotionPrevAction = null; this.rootMotionPrevTime = 0;
     this.sourceFile = null;
     this.displayName = '关节测试角色';
     const demo = factory();
@@ -385,7 +516,8 @@ export class CharacterController {
 
   setLocomotion(style: LocomotionStyle): void {
     if (this.locomotionStyle === style) return;
-    const nextHeight = this.capsuleHeight * (LOCOMOTION_STYLES.find(item => item.id === style)?.capsuleScale ?? 1);
+    const lookupId = getVrmaAnimationKey(style, this.config.animations) ?? style;
+    const nextHeight = this.capsuleHeight * (LOCOMOTION_STYLES.find(item => item.id === lookupId)?.capsuleScale ?? 1);
     if (nextHeight > this.effectiveHeight && !this.hasHeadroom(this.position, nextHeight, this.worldMeshes)) {
       this.toast('头顶空间不足，请先离开低矮通道再起身', true);
       return;
@@ -486,8 +618,16 @@ export class CharacterController {
     this.restoreSeatedPosture();
     this.wasGroundedBeforeUpdate = this.grounded;
     const preFallVelocityY = this.velocityY;
-    const speed = Math.max(0, this.config.character.moveSpeedMetersPerSecond)
-      * (LOCOMOTION_STYLES.find(style => style.id === this.locomotionStyle)?.speedMultiplier ?? 1);
+    const baseMoveSpeed = Math.max(0, this.config.character.moveSpeedMetersPerSecond);
+    const speed = baseMoveSpeed * this.getStyleSpeedMultiplier();
+    const useRootMotion = this.isRootMotionActive;
+    const selectedVrmaKey = this.getSelectedLocomotionAnimationKey();
+    const activeLocomotionSpeedScale = selectedVrmaKey
+      ? getAnimationSpeedScale(this.config.animations[selectedVrmaKey])
+      : 1;
+    const canDriveMotion = useRootMotion ? activeLocomotionSpeedScale > 0 : speed > 0;
+    let rootMotionMoveDir: THREE.Vector3 | null = null;
+    let rootMotionRemaining = Infinity;
     // Dragging freezes task progression as well as physics, while the last desired gait keeps playing.
     if (!this.manipulating || !this.intentInitialized) {
       const intentPosition = this.manipulationOrigin ?? this.position;
@@ -515,7 +655,7 @@ export class CharacterController {
         if (this.externalActivity) this.activity = this.externalActivity;
       } else if (!manualInput) {
         const cameraPosition = observer ?? camera.getWorldPosition(new THREE.Vector3());
-        const result = this.behavior.update(speed > 0 && !this.manipulating ? delta : 0, intentPosition, cameraPosition, cursorPosition);
+        const result = this.behavior.update(canDriveMotion && !this.manipulating ? delta : 0, intentPosition, cameraPosition, cursorPosition);
         target = result.target;
         stopDistance = result.stopDistance ?? (this.mode === 'follow-player' ? this.config.character.followDistanceMeters : stopDistance);
         if (!this.completedRoute) this.activity = result.activity ?? this.mode;
@@ -547,7 +687,16 @@ export class CharacterController {
           this.navigator.requireTargetHeight = this.route !== null || this.mode === 'go-to' || this.mode === 'follow-cursor';
           direction = this.navigator.getDirection(this.position, target, world, this.capsuleRadius, this.effectiveHeight, this.config.character.maxStepHeightMeters, delta);
         }
-        if (speed > 0 && direction.lengthSq() > 0.0001) {
+        if (useRootMotion) {
+          // Root-motion VRMA shields built-in moveSpeed: only steer heading here; displacement comes from clip root motion.
+          if (activeLocomotionSpeedScale > 0 && direction.lengthSq() > 0.0001) {
+            rootMotionMoveDir = direction.normalize();
+            rootMotionRemaining = target && this.navigationMode === 'direct'
+              ? Math.max(0, Math.hypot(target.x - this.position.x, target.z - this.position.z) - stopDistance * 0.5)
+              : Infinity;
+            this.turnToward(rootMotionMoveDir, delta);
+          }
+        } else if (speed > 0 && direction.lengthSq() > 0.0001) {
           const remaining = target && this.navigationMode === 'direct' ? Math.max(0, Math.hypot(target.x - this.position.x, target.z - this.position.z) - stopDistance * 0.5) : Infinity;
           this.applyHorizontalMovement(direction.normalize(), Math.min(speed * delta, remaining), delta, world);
         }
@@ -555,14 +704,54 @@ export class CharacterController {
       }
     }
     if (this.manipulating && this.mode === 'manual' && !this.route) this.movementIntent = this.joystick.length() > 0.08;
-    const moving = speed > 0 && this.movementIntent;
+    const moving = canDriveMotion && this.movementIntent;
     this.poseRestorer?.();
     this.armSpread?.restore();
     this.procedural?.restoreFootIK();
     this.setMotionState(!this.grounded && !this.manipulating ? 'jump' : moving ? 'walk' : 'idle');
-    // Treat the configured default 1.1 m/s gait as 1x clip playback, including when travel is blocked.
-    this.currentAction?.setEffectiveTimeScale(this.motionState === 'walk' ? speed / 1.1 : 1);
+    // Apply configured animation speedScale; non-rootmotion walk clips also scale with base moveSpeed relative to 1.1 m/s.
+    const activeClipConfig = this.currentActionKey ? this.config.animations[this.currentActionKey] : undefined;
+    const clipSpeedScale = getAnimationSpeedScale(activeClipConfig);
+    const effectiveTimeScale = this.motionState === 'walk' && !useRootMotion
+      ? clipSpeedScale * (baseMoveSpeed / 1.1)
+      : clipSpeedScale;
+    this.currentAction?.setEffectiveTimeScale(effectiveTimeScale);
+    const activeAction = this.currentAction;
+    if (activeAction !== this.rootMotionPrevAction) {
+      this.rootMotionPrevAction = activeAction;
+      this.rootMotionPrevTime = activeAction ? activeAction.time : 0;
+    }
+    const prevActionTime = this.rootMotionPrevTime;
     this.mixer?.update(delta);
+    if (activeAction) {
+      this.rootMotionPrevTime = activeAction.time;
+    }
+    let reportedSpeed = speed;
+    if (useRootMotion && !this.manipulating && this.motionState === 'walk' && this.currentActionKey && activeAction) {
+      reportedSpeed = 0;
+      const rm = this.rootMotions.get(this.currentActionKey);
+      if (rm && rootMotionMoveDir) {
+        const dtClip = delta * activeAction.getEffectiveTimeScale();
+        const looping = activeAction.loop === THREE.LoopRepeat;
+        sampleRootMotionDelta(rm, prevActionTime, dtClip, looping, scratchRootLocal);
+        this.transformRootMotionToWorld(rm, scratchRootLocal, scratchRootWorld);
+        const stepDist = Math.hypot(scratchRootWorld.x, scratchRootWorld.z);
+        if (stepDist > 1e-6) {
+          const clampedDist = Math.min(stepDist, rootMotionRemaining);
+          scratchRootDir.set(scratchRootWorld.x / stepDist, 0, scratchRootWorld.z / stepDist);
+          if (!this.isBlocked(scratchRootDir, clampedDist, world.meshes)) {
+            this.position.addScaledVector(scratchRootDir, clampedDist);
+            reportedSpeed = delta > 0 ? clampedDist / delta : 0;
+            if (this.grounded) {
+              const groundY = this.findGroundHeight(world.meshes);
+              if (groundY !== null && Math.abs(groundY - this.position.y) <= this.config.character.maxStepHeightMeters + 0.05) {
+                this.position.y = groundY;
+              }
+            }
+          }
+        }
+      }
+    }
     const supported = this.grounded || this.manipulating;
     if (!this.previewAction && !this.currentAction) {
       this.procedural?.update(delta, this.locomotionStyle, moving, supported, moving ? speed : 0, this.proceduralBounceEnabled);
@@ -573,7 +762,7 @@ export class CharacterController {
     this.armSpread?.apply();
     this.applyHeadNodOverlay();
     this.vrm?.update(delta);
-    this.emitMotionEvents(moving, supported, speed, preFallVelocityY);
+    this.emitMotionEvents(moving, supported, reportedSpeed, preFallVelocityY);
     this.syncCapsuleDebug();
   }
 
@@ -890,39 +1079,92 @@ export class CharacterController {
     this.baseModelOffsetY = scene.position.y;
   }
 
+  registerAnimationClip(key: string, clip: THREE.AnimationClip, settings?: AnimationClipConfig): THREE.AnimationAction | null {
+    if (!this.mixer) return null;
+    const cfg = settings ?? this.config.animations[key];
+    if (isAnimationRootMotion(cfg)) {
+      const rm = extractRootMotion(clip, this.getBone('hips'));
+      if (rm) this.rootMotions.set(key, rm);
+      else this.rootMotions.delete(key);
+    } else {
+      this.rootMotions.delete(key);
+    }
+    const action = this.mixer.clipAction(clip);
+    const shouldLoop = cfg?.loop !== false;
+    action.setLoop(shouldLoop ? THREE.LoopRepeat : THREE.LoopOnce, shouldLoop ? Infinity : 1);
+    action.clampWhenFinished = !shouldLoop;
+    this.actions[key] = action;
+    return action;
+  }
+
+  private getSelectedLocomotionAnimationKey(): string | null {
+    return getVrmaAnimationKey(this.locomotionStyle, this.config.animations);
+  }
+
+  private getStyleSpeedMultiplier(): number {
+    const vrmaKey = this.getSelectedLocomotionAnimationKey();
+    if (vrmaKey) return getAnimationMoveSpeedMultiplier(vrmaKey, this.config.animations[vrmaKey]);
+    return LOCOMOTION_STYLES.find(style => style.id === this.locomotionStyle)?.speedMultiplier ?? 1;
+  }
+
+  private resolveActionKeyForState(state: MotionState): string | null {
+    const vrmaKey = this.getSelectedLocomotionAnimationKey();
+    if (!vrmaKey) return null;
+    if (state === 'walk') return vrmaKey;
+    return state;
+  }
+
+  private transformRootMotionToWorld(rm: RootMotionData, deltaHipsParent: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    const parent = rm.hipsParent ?? this.getBone('hips')?.parent ?? this.getVisualRoot() ?? this.root;
+    scratchInvRoot.copy(this.root.matrixWorld).invert();
+    scratchRelMatrix.multiplyMatrices(scratchInvRoot, parent.matrixWorld);
+    const e = scratchRelMatrix.elements;
+    const rx = e[0] * deltaHipsParent.x + e[4] * deltaHipsParent.y + e[8] * deltaHipsParent.z;
+    const rz = e[2] * deltaHipsParent.x + e[6] * deltaHipsParent.y + e[10] * deltaHipsParent.z;
+    const sinY = Math.sin(this.root.rotation.y);
+    const cosY = Math.cos(this.root.rotation.y);
+    return out.set(rx * cosY + rz * sinY, 0, -rx * sinY + rz * cosY);
+  }
+
   private async loadAnimations(vrm: VRM): Promise<void> {
     const loader = new GLTFLoader();
     loader.register(parser => new VRMAnimationLoaderPlugin(parser));
-    const entries = Object.entries(this.config.animations) as Array<[MotionState, DemoConfig['animations'][MotionState]]>;
+    const entries = Object.entries(this.config.animations).filter(([, settings]) => Boolean(settings?.url));
     const results = await Promise.allSettled(entries.map(async ([state, settings]) => {
       const gltf = await loader.loadAsync(settings.url);
       const animation = (gltf.userData.vrmAnimations as VRMAnimation[] | undefined)?.[0];
       if (!animation || !this.mixer) throw new Error(`${state} 动画文件无效`);
       const clip = createVRMAnimationClip(animation, vrm);
-      const action = this.mixer.clipAction(clip);
-      action.setLoop(settings.loop ? THREE.LoopRepeat : THREE.LoopOnce, settings.loop ? Infinity : 1);
-      action.clampWhenFinished = !settings.loop;
-      this.actions[state] = action;
+      this.registerAnimationClip(state, clip, settings);
     }));
     const loadedCount = results.filter(result => result.status === 'fulfilled').length;
-    if (loadedCount < entries.length) this.toast(`已载入 ${loadedCount}/3 个 动画片段`);
+    if (loadedCount < entries.length) this.toast(`已载入 ${loadedCount}/${entries.length} 个 VRMA 动画片段`);
   }
 
   private setMotionState(next: MotionState, force = false): void {
-    if (!force && this.motionState === next) return;
+    const nextKey = this.resolveActionKeyForState(next);
+    if (!force && this.motionState === next && this.currentActionKey === nextKey) return;
     const previous = this.currentAction;
     this.motionState = next;
     if (this.previewAction) return;
     this.armSpread?.restore();
-    const nextAction = this.locomotionStyle === 'default' ? this.actions[next] ?? null : null;
+    const nextAction = nextKey ? (this.actions[nextKey] ?? null) : null;
+    const fadeSeconds = (nextKey ? this.config.animations[nextKey]?.fadeSeconds : undefined) ?? 0.18;
     if (nextAction && nextAction !== previous) {
       if (!previous) this.procedural?.reset();
-      nextAction.reset().fadeIn(this.config.animations[next].fadeSeconds).play();
-      previous?.fadeOut(this.config.animations[next].fadeSeconds);
+      nextAction.reset().fadeIn(fadeSeconds).play();
+      previous?.fadeOut(fadeSeconds);
       this.currentAction = nextAction;
+      this.currentActionKey = nextKey;
+      this.rootMotionPrevAction = nextAction;
+      this.rootMotionPrevTime = 0;
     } else if (!nextAction) {
       this.mixer?.stopAllAction();
       this.currentAction = null;
+      this.currentActionKey = null;
+      this.rootMotionPrevAction = null;
+      this.rootMotionPrevTime = 0;
     }
   }
 
