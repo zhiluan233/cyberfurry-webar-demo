@@ -152,9 +152,12 @@ def jacket(a):
         (1140, 141, 78, 0, 0), (1183, 93, 58, 0, 0), (1185, 60, 53, 0, 0),
         (1205, 53, 46, 0, 0), (1217, 48, 40, 0, 0)
     ], lambda i, t: DENIM if cos(t) > .97 and i < 11 else NAVY if i > 6 else INK, torso)
+    # Extend past the jaw after grading and let the top follow head tilts.
     a.cut('Neck • fur', [(1194, 62, 51, 0, 0), (1225, 66, 56, 0, 0),
-                          (1263, 67, 61, 0, -2), (1293, 76, 65, 0, -5)],
-          MILK, torso, n=16, shape=1)
+                          (1263, 67, 61, 0, -2), (1295, 65, 58, 0, 0),
+                          (1328, 70, 64, 0, 5), (1363, 78, 68, 0, 8),
+                          (1385, 70, 66, 0, 11)],
+          MILK, lambda x,y,z: joint('neck','head',(y-1220)/88), n=20, shape=1)
     # Seam layout from the open lapel to center back. The bottom edge is cut
     # diagonally towards a split at the tail, so it clears the legs in motion.
     pattern = [
@@ -316,16 +319,27 @@ def gear(a):
         else:
             drop = (4.7*cos(t) + 1.7*sin(2*t+.24*i)) * min(1,(i-6)/2)
         crease = 4*sin(3*t+i*.28) + (19*max(0,cos(t+.52))**8 if i in (3,4,5) else 0)
-        return drop, 0, crease - (8 if i<9 else 4)*back**2
+        roll = smooth((i-4)/5)
+        return (drop + 36*roll + 6*roll*sin(2*t+.85), 6*roll,
+                crease + 6*roll - (8 if i<9 else 4)*back**2)
+    def cowl_bind(x, y, z):
+        # Only the lower fold rests on the shoulder. Let the rolled edge
+        # stay around the neck when the arm swings up.
+        anchored = smooth((y-1130)/76)
+        if anchored >= 1:
+            return {'neck': 1}
+        weights = {k:v*(1-anchored) for k,v in torso(x,y,z).items()}
+        weights['neck'] = weights.get('neck',0)+anchored
+        return weights
     a.cut('Cowl • folded silk', [
         (1123, 74, 72, 0, 16), (1134, 109, 93, -2, 21),
         (1154, 125, 109, -4, 21), (1168, 129, 96, -5, 13),
-        (1171, 115, 83, 1, 13), (1188, 133, 91, 2, 11),
-        (1208, 123, 90, 1, 7), (1228, 109, 84, 2, 8),
-        (1246, 108, 85, -3, 6), (1258, 99, 82, -1, 5),
+        (1171, 115, 87, 1, 16), (1188, 133, 105, 2, 16),
+        (1208, 128, 102, 1, 14), (1228, 100, 82, 2, 10),
+        (1246, 109, 87, -3, 6), (1258, 94, 82, -1, 5),
         (1257, 78, 68, 0, 4), (1247, 55, 48, 0, 4)
     ], [EMBER, EMBER, MANGO, MANGO, EMBER, MANGO, GOLD, MANGO, GOLD, MANGO, MANGO, EMBER],
-        torso, n=20, bias=silk_fold)
+        cowl_bind, n=20, bias=silk_fold)
     # Weave the edge into the same control cage as the folded silk. Both
     # inherit the exact same smoothing and skinning around the scarf knot.
     edges = [((46,1173,70),(96,1167,50)), ((41,1141,91),(91,1138,78)),

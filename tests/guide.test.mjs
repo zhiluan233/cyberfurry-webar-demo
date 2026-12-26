@@ -94,6 +94,30 @@ test('guide facial expressions and lip sync drive nonempty morphs and reset to n
   }
 });
 
+test('guide eyelids and eye details blend the same blink over a smile', async t => {
+  const actor = await loadGuide(t);
+  const preview = actor.expressions;
+  const eyes = [];
+  actor.getVisualRoot().traverse(mesh => {
+    if (mesh.morphTargetDictionary?.blink !== undefined) eyes.push(mesh);
+  });
+  assert.ok(eyes.some(mesh => mesh.material.isMeshStandardMaterial), 'missing lit eyelids');
+  assert.ok(eyes.some(mesh => mesh.material.isMeshBasicMaterial), 'missing unlit eye details');
+  for (const smile of [0, .85, 1]) {
+    preview.setWeight('happy', smile);
+    for (const blink of [0, .5, 1, 0]) {
+      preview.setExternalWeight('blink', blink);
+      preview.update(1 / 60);
+      for (const mesh of eyes) {
+        const keys = mesh.morphTargetDictionary;
+        const weights = mesh.morphTargetInfluences;
+        assert.ok(Math.abs(weights[keys.happy] - smile) < 1e-6);
+        assert.ok(Math.abs(weights[keys.blink] - blink * (1 - smile)) < 1e-6);
+      }
+    }
+  }
+});
+
 test('illustration hooks patch the installed Three.js standard light and output stages exactly once', () => {
   const pipeline = new IllustrationMaterials();
   const keys = [];

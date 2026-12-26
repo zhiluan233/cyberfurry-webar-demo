@@ -12,31 +12,26 @@ MIST, NIGHT, INK, GOLD, CYAN = 0xBACFEB, 0x182645, 0x111730, 0xFFB852, 0x6DF6FC
 
 # y, semi-width, cheek, back, upper lip/bridge, half spread (mm)
 PROFILE = [
-    (1215,   2, 114,  111,  0, 26),
-    (1217,  22, 126,   87,  3, 30),
-    (1223,  46, 133,    9,  6, 32),
-    (1231,  74, 136,  -42,  8, 36),
-    (1241,  98, 140,  -70, 12, 40),
-    (1251, 118, 141,  -89, 18, 42),
-    (1260, 132, 141, -107, 29, 43),
-    (1269, 143, 141, -120, 40, 40),
-    (1278, 151, 140, -130, 42, 37),
-    (1287, 157, 140, -136, 40, 34),
-    (1297, 164, 140, -144, 35, 30),
-    (1307, 169, 140, -153, 23, 26),
-    (1319, 171, 141, -163,  9, 24),
-    (1332, 171, 143, -170,  3, 23),
-    (1344, 170, 145, -177,  1, 21),
-    (1360, 169, 148, -182,  0, 22),
-    (1375, 169, 150, -185,  0, 23),
-    (1392, 170, 151, -188,  0, 24),
-    (1414, 168, 148, -189,  0, 24),
-    (1442, 165, 142, -186,  0, 24),
-    (1478, 155, 125, -177,  0, 24),
-    (1515, 127,  98, -149,  0, 24),
-    (1543,  79,  57, -103,  0, 24),
-    (1559,  32,  12,  -58,  0, 24),
-    (1563,   1, -21,  -23,  0, 24),
+    (1251,   2,  83,   80,  0, 30),
+    (1253,  24, 106,   21,  2, 34),
+    (1258,  46, 121,  -18,  6, 38),
+    (1265,  70, 133,  -50, 12, 41),
+    (1274,  93, 140,  -72, 18, 44),
+    (1284, 115, 144,  -93, 24, 45),
+    (1295, 135, 146, -109, 29, 44),
+    (1306, 149, 146, -123, 32, 42),
+    (1314, 156, 146, -131, 31, 36),
+    (1325, 163, 145, -139, 21, 31),
+    (1337, 166, 144, -144, 11, 25),
+    (1353, 167, 143, -148,  5, 23),
+    (1373, 166, 142, -151,  1, 23),
+    (1393, 164, 143, -153,  0, 24),
+    (1424, 159, 141, -150,  0, 24),
+    (1462, 149, 128, -142,  0, 24),
+    (1501, 123, 104, -117,  0, 24),
+    (1534,  79,  67,  -78,  0, 24),
+    (1549,  38,  30,  -41,  0, 24),
+    (1554,   1,  -4,   -6,  0, 24),
 ]
 
 
@@ -47,9 +42,8 @@ def mix(a, b, t):
 
 
 def cheek_arc(x, depth, row):
-    y, _, front, back, projection, spread = row
-    socket = 23*exp(-((abs(x)-89)/62)**2-((y-1342)/52)**2)
-    return ((front+back) + (front-back)*depth)*.5 + (projection*exp(-(x/spread)**2)-socket)*max(0,depth)
+    _, _, front, back, projection, spread = row
+    return ((front+back) + (front-back)*depth)*.5 + projection*exp(-(x/spread)**2)*max(0,depth)
 
 
 def surface(x, y):
@@ -93,14 +87,13 @@ def locks(out, name, path, shades, bone='head', detail=1, across=None):
 
 
 def cheeks(out):
-    # Extra loops support the crests of the cheek fur. Sculpt the tufts into
-    # the same continuous skin as the muzzle, including the reverse side.
-    n = 96
-    skin, paint, rows = [], [], []
+    n = 104
+    skin, paint = [], []
+    rows = []
     for row, following in zip(PROFILE, PROFILE[1:]):
-        steps = 3 if 1287 <= row[0] < 1344 else 1
-        for j in range(steps):
-            rows.append([a+(b-a)*j/steps for a,b in zip(row,following)])
+        rows.append(row)
+        if 1265 <= row[0] < 1353:
+            rows.append([(a+b)*.5 for a,b in zip(row,following)])
     rows.append(PROFILE[-1])
     for row in rows:
         y,w = row[:2]
@@ -108,30 +101,30 @@ def cheeks(out):
             a = i * 2*pi/n
             x = w*sin(a)
             z = cheek_arc(x,cos(a),row)
-            crest = 0
-            if abs(z) < 57 and abs(x) > 135:
-                # Keep the socket and cheek markings on the smooth front.
-                rake = y + .19*z
-                falloff = (1-(z/57)**2)**3
-                for peak, reach, spread in [(1290,13,4.3),(1307,21,5.3),(1332,20,5.5)]:
-                    crest += reach*exp(-((rake-peak)/spread)**2)*falloff
-                x += crest if x > 0 else -crest
             # Cold temples, a warm flush over the cheeks and a porcelain muzzle.
-            mask = min(1, max(0, (abs(x)-136)*.008+(y-1388)*.012))
-            blush = exp(-((abs(x)-104)/38)**2-((y-1299)/13)**2)*max(0,cos(a))
-            c = mix(IVORY,SNOW,(y-1215)*.02)
+            mask = min(1, max(0, (abs(x)-116)*.014+(y-1365)*.015))
+            blush = exp(-((abs(x)-90)/30)**2-((y-1311)/12)**2)*max(0,cos(a))
+            c = mix(IVORY,SNOW,(y-1250)*.03)
             c = mix(c,0x819FCD,mask*.83)
-            c = mix(c,0xFFAE9E,blush*.60)
+            c = mix(c,0xFFAE9E,blush*.78)
             skin.append((x*.001,y*.001,z*.001))
-            paint.append(mix(c,PEARL,crest*.022))
+            paint.append(c)
     faces = grid(n,len(rows))
     faces.extend([tuple(range(n)),tuple(range(len(skin)-n,len(skin)))])
     out.add('Cheeks and bridge',skin,faces,paint,'head',subdiv=1)
+    for s in (-1,1):
+        for i,path in enumerate([
+            [(102,1327,60,18,12),(129,1322,65,23,39),(166,1325,59,12,18),(194,1344,38,.2,.5)],
+            [(89,1315,73,16,12),(122,1311,71,26,36),(166,1303,65,14,18),(202,1315,42,.6,.5)],
+            [(75,1301,70,12,11),(105,1299,73,21,35),(141,1283,54,13,19),(179,1284,31,.4,.3)],
+            [(56,1287,46,10,8),(95,1284,44,19,34),(122,1267,33,10,21),(142,1256,12,.5,.4)],
+        ]):
+            locks(out,'Cheek ruff',[(s*x,y,z,w,d) for x,y,z,w,d in path],
+                  [IVORY,SNOW,SNOW,PEARL] if i<3 else [PEARL,SNOW,PEARL,MIST],detail=2)
 
-    # Rounded triangular nose leather above the projecting double lip.
-    nose=[(1273,1,179,1,INK),(1277,6,182,5,INK),(1282,8,183,6,INK),
-          (1284,15,183,7,INK),(1291,15,181,8,NIGHT),(1294,7,179,5,0x6586AB),
-          (1294,1,178,1,0x90A7C0)]
+    # Nose leather, slightly concave along its top edge.
+    nose=[(1301,1,177,2,INK),(1304,6,179,5,INK),(1310,13,177,8,INK),
+          (1313,12,177,7,NIGHT),(1315,8,175,6,0x6586AB),(1315,2,174,2,0x90A7C0)]
     verts, c = [], []
     for y,w,z,d,shade in nose:
         for i in range(20):
@@ -146,58 +139,78 @@ def cheeks(out):
         for row in range(4):
             for i in range(33):
                 t = (i-16)/16
-                x = t*{'surprised':19, 'happy':53, 'aa':33}.get(expression,50)
+                x = t*{'surprised':16, 'happy':35, 'aa':27}.get(expression,31)
                 rounded = expression in ('aa','surprised')
-                base = 1261 + 2*t*t if rounded else 1254 + 12*t**6 + 8*(1-abs(t))**2
+                base = 1285 + 2*t*t if rounded else 1281 + 8*t**4 + 3.1*(1-abs(t))**4
                 if expression=='happy':
                     base += 5*t*t
                 if expression=='angry':
-                    base -= 13*t*t
-                gap = {'aa':24,'happy':17,'surprised':20}.get(expression,3.2)
-                opening = 3 if rounded else 1.3
+                    base -= 11*t*t
+                gap = {'aa':18,'happy':12,'surprised':15}.get(expression,2.8)
+                opening = 6 if rounded else 1.2
                 y = base + (opening-(1-row/3)*gap)*(1-t*t)**.60
-                v.append((x*.001,y*.001,(surface(x,y)+1.45)*.001))
+                v.append((x*.001,y*.001,(surface(x,y)+2)*.001))
         return v
     out.add('Smile',mouth(''),grid(33,4,False),[0x421B36]*33+[0xAD495F]*33+[0x301831]*66,'head',
             morphs={k:mouth(k) for k in ('aa','happy','angry','surprised')},unlit=True)
-    seam = [(x*.001,y*.001,(surface(x,y)+1.55)*.001)
-            for y in [1261,1266,1271,1278] for x in [-.98,.98]]
-    out.add('Philtrum',seam,grid(2,4,False),0x4A273A,'head',unlit=True)
-    # The tips follow the upper lip. Retract them for a rounded or tense mouth.
-    for sign in (-1,1):
-        def fang(expression):
-            show = expression in ('', 'happy')
-            base = 1254 + (3 if expression=='happy' else 0)
-            line = [(28,0),(34,0),(29,-4),(33,-4),(31,-9),(31.5,-9)]
-            return [(sign*x*.001,(base+h)*.001,(surface(x,base+h)+(1.8 if show else -2))*.001)
-                    for x,h in line]
-        out.add('Canine',fang(''),grid(2,3,False),[PEARL]*2+[SNOW]*4,'head',
-                morphs={k:fang(k) for k in ('aa','happy','angry','surprised')},unlit=True)
 
 
 def face_marks(out, side):
-    # Draw an almond-shaped aperture. The iris is clipped to its upper lid,
-    # with a separate moving brush stroke for a fully closed eye.
-    cx, cy, half_width = 87, 1342, 44
-    iris = cx - 5
+    # Keep the rounded eye and soft, nearly horizontal lower lid. Measure
+    # the contours in the same coordinates as the muzzle and cheek cage.
+    cx, cy, half_width = 70, 1348, 38
+    iris = cx - 3.5
 
     def at(u):
         return cx + half_width*u
 
     def upper(x):
         u = (x-cx)/half_width
-        return 1333 + 20*u + 39*max(0,1-u*u)**.55*(1-.26*u)
+        return cy + 6*u + 25*max(0,1-u*u)**.42*(1+.09*u)
 
     def lower(x):
         u = (x-cx)/half_width
-        return 1333 + 20*u - 17*max(0,1-u*u)**.88*(1+.25*u)
+        return cy + 6*u - 19*max(0,1-u*u)**.45*(1+.28*u)
+
+    def shut(x, expression):
+        u = (x-cx)/half_width
+        return cy + (2 - 13*u*u if expression == 'happy' else 8*u*u - 8)
+
+    # The eyelids unfold in front of the iris so the pupil remains round
+    # throughout a blink. Feather the anchored edge into the cheek.
+    def lid(top):
+        def film(expression):
+            v,paint = [],[]
+            for j in range(6):
+                travel = j/5
+                for i in range(49):
+                    x = at(-cos(pi*i/48)*1.07)
+                    inset = min(at(1), max(at(-1), x))
+                    y = (upper(inset) if top else lower(inset))
+                    root = y+(9 if top else -10)
+                    edge = y+(0 if top else -.3)
+                    if expression:
+                        edge = shut(x,expression) + (-2.8 if top else 4.8)
+                    y = root+(edge-root)*travel
+                    h = (-.45 + 4.7*(1-(1-travel)**1.55) if expression
+                         else -.38 + 1.55*travel)
+                    flush = exp(-((x-90)/30)**2-((y-1311)/12)**2)*sqrt(1-(x/169)**2)
+                    paint.append(mix(SNOW,0xFFAE9E,flush*.78))
+                    v.append((x*side*.001,y*.001,(surface(x,y)+h)*.001))
+            return v,paint
+        v,paint = film('')
+        out.add('Upper eyelid' if top else 'Lower eyelid',v,grid(49,6,False),paint,'head',
+                morphs={k:film(k)[0] for k in ('happy','blink')})
+
+    lid(True)
+    lid(False)
 
     def sheet(name, points, faces, colors, height, motion='iris'):
         def map_to_skin(p, expression):
-            x,y = p
+            x,y = p[:2]
             dx = x - cx
-            # Compress the ink stack against the cheek in grazing views.
-            lift = height * .48
+            lift = height
+            u = dx / half_width
             if motion == 'brow':
                 if expression == 'surprised':
                     y += 9
@@ -205,24 +218,31 @@ def face_marks(out, side):
                     y += dx*.23 - 7
             elif motion:
                 if expression in ('blink','happy'):
-                    arc = (-13 if expression=='happy' else 7)*(dx/half_width)**2 + .17*dx
-                    if motion=='lash':
-                        y = cy - 5 + arc + (y-upper(min(x,at(.54))))*.54
+                    cap = shut(x,expression)
+                    if motion == 'lash':
+                        y = cap + (y-p[2])*.76
+                        lift = 4.9
+                    elif motion=='liner':
+                        y = cap + 4.4
+                        lift = 4.55
+                    elif motion=='corner':
+                        y = cap + .02*(y-cy)
+                        lift = 0
                     else:
-                        y = cy - 4 + arc + (y-cy)*.025
-                        # The in-game reaction peaks at 85%. Tuck the eye film
-                        # just under the skin before that point, leaving ink only.
-                        lift = -lift * .29 - .6
-                elif expression == 'surprised':
-                    y += (y-cy)*.15
-                elif expression == 'angry':
-                    y += dx*.13 - max(0,y-cy)*.25
-            return (x*side*.001, y*.001, (surface(x,y)+lift)*.001)
+                        lift = .42*height - .65*max(0,(y-cy)/25)
+                        y += .42*(cap-y)
+                elif expression == 'surprised' and motion=='lash':
+                    y += 1 - (y-p[2])*.23
+                elif expression == 'angry' and motion=='lash':
+                    y += 4*u - 3 + (y-p[2])*.21
+                    lift += 2.3
+            base = surface(x,y)
+            return (x*side*.001, y*.001, (base+lift)*.001)
         targets = {e:[map_to_skin(p,e) for p in points] for e in ('blink','happy','surprised','angry')} if motion else None
         out.add(name,[map_to_skin(p,'') for p in points],faces,colors,'head',morphs=targets,unlit=True)
 
     def ink(name,points,shade,h,motion='iris'):
-        v=[(x,y+w*width) for w in (-.5,.5) for x,y,width in points]
+        v=[(x,y+w*width,y) for w in (-.5,.5) for x,y,width in points]
         sheet(name,v,grid(len(points),2,False),shade,h,motion)
 
     def jewel(name,x,y,rx,ry,colors,h):
@@ -243,85 +263,82 @@ def face_marks(out, side):
         sheet(name,verts,faces,paint,h)
 
     xs = [at(-cos(i*pi/48)) for i in range(49)]
-    whites = [0xA0CBDF,0xD9F4FF,0xEFFBFF,0xF4FAFF,0xE1F7FF,0xB9D8F2,0x87A9D5,0x6383AD,0x506999]
+    whites = [0xE8E3F3,0xFFF9F5,0xFFFEFC,0xFCFEFF,0xF6FAFF,0xEDF1FF,0xD3DAF1,0x9DA9D1,0x7482AB]
     sclera = [(x, lower(x)+(upper(x)-lower(x))*j/8) for j in range(9) for x in xs]
-    sheet('Eye white',sclera,grid(49,9,False),[c for c in whites for _ in xs],1.9)
-    jewel('Limbus',iris,cy,36,38,[0x204A6E,NIGHT,INK],3)
-    jewel('Lagoon',iris,cy,31,35,[0x87FFF1,0x2ED9DE,0x2475B8,0x243E80,INK],4.2)
-    jewel('Pupil',iris,cy,8.6,31,[0x10426F,0x101D4E,INK],5.2)
-    jewel('Sun glint',iris-14,cy+13,5.9,6.2,[0xFFFFFF],6.3)
-    jewel('Refracted light',iris+15,cy-15,3.4,3.1,[0xBCFFFF],6.4)
-    jewel('Star',iris-13,cy-14,1.7,2.8,[0xFDF3B1],6.3)
-    ink('Lower lid',[(x,lower(x),2.5+4.5*((x-xs[0])/88)**3) for x in xs],INK,6.8)
-    lash = [(x,upper(x)+2,4+9*(i/33)**.7) for i,x in enumerate(xs[:33])]
-    lash.extend([(116,1373.3,14),(126,1372,15),(137,1373,14),(147,1378,8),(155,1387,.1)])
-    ink('Ink',lash,INK,7.7,'lash')
-    # Triangular tear duct and flicks framing the upper and lower lashes.
-    rim = [(111,1370),(121,1374),(122,1363),(145,1377),(125,1356),
-           (140,1367),(121,1345),(136,1348),(116,1336),(134,1340),
-           (109,1327),(116,1327),(92,1319),(95,1315)]
-    sheet('Outer lid',rim,grid(2,7,False),INK,7.6)
-    sheet('Lower flick',[(118,1331),(129,1351),(146,1344),(132,1340)],
-          [(0,1,3),(3,1,2)],INK,7.8)
-    sheet('Inner lid',[(41,1310),(46,1331),(53,1337),(51,1318),(63,1312)],
-          [(0,1,3),(1,2,3),(0,3,4)],INK,7.6)
-    ink('Brow',[(51,1388,1),(66,1393,4),(86,1399,5),(100,1401,4.3),
-                (114,1400,2.8),(128,1396,.3)],0x38577D,3.6,'brow')
+    sheet('Eye white',sclera,grid(49,9,False),[c for c in whites for _ in xs],1.05)
+
+    # Round pupils under a cool upper shadow. The lower crescent and the
+    # small catchlights point to a single light source across both eyes.
+    jewel('Limbus',iris,cy+3,25.3,27.5,[0x377698,0x192657,INK],1.65)
+    jewel('Lagoon',iris,cy+3,22.7,25.1,[0x9CFFED,0x42E3E4,0x2789D3,0x3450A2,0x2C2E69,INK,INK],2.2)
+    jewel('Pupil',iris,cy+4,11,14.8,[0x175095,0x121F51,0x111536,INK,INK],2.7)
+    arc = [(-20,-6,.1),(-17,-11,1.2),(-13,-14,2.3),(-8,-16,2.8),
+           (-2,-17,2.7),(4,-17,2),(9,-15,.1)]
+    ink('Ice crescent',[(iris+side*x*.86,cy+y*.91,w*.7) for x,y,w in arc],0xA8FFF5,2.78)
+    jewel('Sun glint',iris-side*11,cy+10,5.6,5.3,[0xEFFBFF,0xFFFFFF],3.12)
+    jewel('Snow light',iris-side*16.5,cy+2.5,1.42,1.42,[0xC9F7FF],3.12)
+    star = [(0,0),(0,5),(1.2,1.4),(4.4,0),(1.2,-1.4),(0,-5),(-1.2,-1.4),(-4.4,0),(-1.2,1.4)]
+    sheet('Frost star',[(iris+side*11+x*.8,cy-11+y*.82) for x,y in star],
+          [(0,i,1+i%8) for i in range(1,9)],0xFFF4C3,3.14)
+
+    ink('Lower lid',[(x,lower(x),.4+1.9*(i/48)**1.4) for i,x in enumerate(xs)],0x553E60,3.4,'liner')
+    lash = [(x,upper(x)+1.2,.3+8*sin(i*pi/48)**.8+3*i/48) for i,x in enumerate(xs[:37])]
+    lash.extend([(at(.86),cy+23.5,10),(at(.98),cy+23,7),
+                 (at(1.11),cy+24.5,3),(at(1.22),cy+28,.1)])
+    ink('Ink',lash,INK,4.3,'lash')
+    outer = [(.72,24,5),(.81,20,6),(.89,16,7),(.948,11,6.8),
+             (.985,6,4.5),(.993,2,3),(.978,-2,1.4),(.937,-5,.1)]
+    rim = [(at(u)+w*width,cy+y) for w in (-.5,.5) for u,y,width in outer]
+    sheet('Outer lid',rim,grid(len(outer),2,False),INK,3.62,'corner')
+    ink('Brow',[(36,1387,1),(51,1393,5),(67,1397,5.4),(79,1397,4.6),
+                (90,1395,3),(103,1390,.5)],0x365280,2.1,'brow')
     for i in range(3):
-        x=90+i*7
-        ink('Flush',[(x,1292,1.4),(x+4,1298,2.2)],0xF7948D,2.4,None)
-    for i in range(2):
-        ink('Winter mark',[(134+i*3,1290+i*13,2.1),(140+i*3,1294+i*13,4),
-            (147+i*2,1299+i*13,4.4),(154,1303+i*13,3)],0x5087BB,3.5,None)
+        x=78+i*7
+        ink('Flush',[(x,1316,1.3),(x+4,1321,2.7)],0xED9489,2,None)
+    sheet('Winter mark',[(100,1325),(121,1334),(110,1321)],[(0,1,2)],0x599DCD,3,None)
 
 
 def ears(out, s):
-    # The helix rolls outwards and back. Its outer edge recedes in profile,
-    # opening the warm bowl of the ear to the three-quarter camera.
+    # Broad, open pinna with a raised blue rim and recessed warm concha.
     levels = [
-        (1350,111,-41,36,42), (1422,138,-41,91,73),
-        (1512,163,-62,90,78), (1582,194,-84,75,68),
-        (1633,227,-104,36,37), (1657,249,-116,9,10), (1662,252,-118,.5,.5)]
+        (1410,114,-17,57,47), (1452,137,-9,84,52),
+        (1514,162,-2,78,45), (1588,188,0,60,36),
+        (1662,216,4,32,21), (1725,231,8,8,7), (1734,232,7,.5,.5)]
     verts, colors = [], []
     for j,(y,x,z,w,d) in enumerate(levels):
         for i in range(28):
             a = i*pi/14
             k = min(i,28-i)
-            inset = 1 if k>=3 else [.24,.36,.70][k]
-            u = w*sin(a)
-            root = 31*cos(a)**2-8 if j==1 else 0
-            verts.append((s*(x+u)*.001,(y+root+.06*u)*.001,(z+d*cos(a)*inset-.23*u)*.001))
+            inset = 1 if k>=3 else [.44,.55,.74][k]
+            verts.append((s*(x+w*sin(a))*.001,(y-13*sin(a))*.001,(z+d*cos(a)*inset)*.001))
             c = [PEARL, MIST, BLUE, 0x5688B0, DEEP, NIGHT, NIGHT][j]
             if k <= 3 and 0 < j < 6:
                 c = [DEEP,0x614878,0xD5818C,0xFFB093,0xDD837E,0x915378][j]
             elif k == 4:
                 c = mix(c,SNOW,.42)
             elif k >= 8:
-                # Frosted reverse with a dark outer rim and a tapered pale core.
                 stripe = (1, 4, 4, 2, 0, 0, 0)[j]
                 c = mix(c, PEARL, .62 if abs(15-i) < stripe else .06)
                 c = mix(c, NIGHT, .32 if k <= 10 else .09)
-            if j == 1 and k > 4:
-                c = mix(c, PEARL, .8)
             colors.append(c)
     out.add('Pinna',verts,grid(28,len(levels)),colors,'head',subdiv=2)
     for i in range(3):
-        x = 132+28*i
+        x = 118+31*i
         locks(out,'Ear tuft',[
-            (s*x,1448,-42,19,15),(s*(x+5),1483,-13-i*5,29,25),
-            (s*(x+13),1523-i*9,-11-i*7,21,17),(s*(x+28),1544-i*15,-18-i*7,12,9),
-            (s*(x+48-5*i),1581-22*i,-43-i*3,.3,.3)],
-            [BLUE, MIST, PEARL, SNOW, PEARL],detail=2)
+            (s*x,1466,26,25,18),(s*(x+12),1493,36,27,19),
+            (s*(x+19),1545,35,15,10),
+            (s*(x+38-10*i),1605-18*i,29,.3,.3)],
+            [BLUE, PEARL, SNOW, PEARL])
     if s==1:
         # Both bands turn all the way around the outside edge and sink
         # back into the ear, with a slim highlight on the polished bevel.
         for i in range(2):
-            y = 1524 + i*23
+            y = 1576 + i*21
             cuff = [
-                (206,y+9,-31,6,4),(220,y+6,-14,8,6),(242,y-1,-26,9,6),
-                (258,y-6,-58,9,6),(258,y-8,-94,9,6),(249,y-6,-119,9,6),
-                (234,y-1,-140,9,6),(212,y+6,-147,8,6),(196,y+9,-124,6,4)]
-            locks(out,'Ear cuff',[(x+i*4,h,z-i*6,w-i*2,d) for x,h,z,w,d in cuff],
+                (214,y+9,18,5,4),(221,y+6,39,7,5),(240,y,33,8,6),
+                (252,y-7,17,8,6),(254,y-11,0,8,6),(248,y-9,-23,8,6),
+                (235,y-3,-35,8,6),(217,y+5,-40,7,5),(210,y+8,-20,5,4)]
+            locks(out,'Ear cuff',[(x-2*i,h,z*(1-i*.09),w,d) for x,h,z,w,d in cuff],
                   [0xA65E35,GOLD,0xFFF9C2,GOLD,0xDB7733,GOLD,0xFFDC93,GOLD,0xAB602F],
                   detail=2,across=(0,1,0))
 
@@ -336,8 +353,8 @@ def hair(out):
               shades, across=(-z,0,x))
 
     for angle, end, turn in [
-        (-80,1321,-16),(-61,1282,3),(-48,1288,-22),(-28,1250,-26),(-10,1237,8),
-        (12,1226,22),(30,1268,-13),(49,1258,28),(64,1289,3),(80,1324,16)
+        (-80,1321,-16),(-61,1307,3),(-48,1298,-22),(-28,1276,-26),(-10,1264,8),
+        (12,1256,22),(30,1268,-13),(49,1279,28),(64,1307,3),(80,1324,16)
     ]:
         # The lower jaw widens on the sides. End hidden layers inside it
         # rather than piercing the cheek with the last few millimetres.
@@ -369,8 +386,8 @@ def hair(out):
         for i,path in enumerate([
             [(75,1521,47,27,26),(129,1483,76,42,39),(163,1425,57,35,32),
              (173,1391,43,24,17),(212,1375,21,.3,.5)],
-            [(76,1491,64,29,19),(142,1456,62,36,32),(159,1395,50,22,28),
-             (166,1365,43,14,18),(159,1342,49,.4,.5)],
+            [(76,1491,64,29,19),(142,1456,76,41,32),(146,1395,93,30,30),
+             (144,1356,85,18,21),(131,1338,104,.4,.5)],
             [(28,1522,-12,25,12),(108,1493,34,31,30),(148,1442,46,35,37),
              (181,1412,47,18,17),(220,1410,20,.3,.4)],
         ]):
@@ -405,8 +422,6 @@ def hair(out):
             colors=[NIGHT,DEEP,BLUE,0x5397BC,DEEP,NIGHT]
         if j==8:
             colors=[DEEP,BLUE,CYAN,0x36CDE0,BLUE]
-        # The ends sweep away from the orbital rim, exposing the outer lashes.
-        path = [(x, y+max(0,1505-y)*.28, z*.9, w, d) for x,y,z,w,d in path]
         locks(out,'Fringe',path,colors,detail=2)
     locks(out,'Flyaway',[(37,1550,14,18,18),(23,1614,32,16,12),
            (-30,1635,39,10,9),(-68,1612,43,6,5),(-83,1596,47,.5,.6)],

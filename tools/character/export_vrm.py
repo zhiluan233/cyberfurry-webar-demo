@@ -114,6 +114,29 @@ def linear_colors(swatches):
     return colors
 
 
+def portrait_normals(mesh, selections):
+    """Give the eyelids the same soft shading as the continuous face below."""
+    lids = selections.get("Upper eyelid", []) + selections.get("Lower eyelid", [])
+    cheeks = selections.get("Cheeks and bridge", [])
+    if not (cheeks or lids):
+        return
+    normals = [(0, 0, 0)] * len(mesh.vertices)
+    for index in cheeks + lids:
+        vertex = mesh.vertices[index]
+        x, front, height = vertex.co
+        falloff = max((abs(abs(x) - .070) - .044) / .023,
+                      (abs(height - 1.348) - .035) / .022, (front + .09) / .04)
+        if falloff >= 1:
+            continue
+        # Keep the normal independent of lid travel. The two open surfaces
+        # can have opposite winding when seen from the front.
+        n = Vector((x * 4.1, -1, -.06)).normalized()
+        if n.dot(vertex.normal) < 0:
+            n.negate()
+        normals[index] = n.lerp(vertex.normal, max(0, falloff)).normalized()
+    mesh.normals_split_custom_set_from_vertices(normals)
+
+
 class Batch:
     """Input parts with a common first-person layer, material, morph support and subdivision."""
     def __init__(self):
@@ -141,9 +164,14 @@ class Batch:
         bm = bmesh.new()
         bm.from_mesh(mesh)
         bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        if "Upper eyelid" in self.selections:
+            # Open patches have no interior to orient against. Point both
+            # lids forward so shadow map normal bias matches the cheeks.
+            bmesh.ops.reverse_faces(bm, faces=[f for f in bm.faces if f.normal.y > 0])
         bm.to_mesh(mesh)
         bm.free()
         mesh.update()
+        portrait_normals(mesh, self.selections)
         attr = mesh.color_attributes.new(name="Pigment", type="FLOAT_COLOR", domain="POINT")
         attr.data.foreach_set("color", linear_colors(self.colors).ravel())
         mesh.materials.append(mat)
@@ -172,6 +200,7 @@ class Batch:
         if subdiv:
             modifier = obj.modifiers.new("Surface", "SUBSURF")
             modifier.subdivision_type = "CATMULL_CLARK"
+            modifier.use_custom_normals = mesh.has_custom_normals
             modifier.levels = modifier.render_levels = subdiv
         return obj
 

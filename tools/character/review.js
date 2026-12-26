@@ -7,7 +7,7 @@ import { IllustratedRenderer } from '../../src/illustrated-renderer';
 import { PoseController } from '../../src/pose-editor';
 import { THIRD_PERSON_LAYER } from '../../src/preview-camera';
 
-const modes = { body: '全身', head: '头部', tilt: '俯仰', face: '表情', pose: '动作', gear: '服装', arms: '肩部' };
+const modes = { body: '全身', head: '头部', tilt: '俯仰', face: '表情', blink: '眨眼', pose: '动作', gear: '服装', arms: '肩部' };
 const query = new URLSearchParams(location.search);
 const mode = Object.hasOwn(modes, query.get('view')) ? query.get('view') : 'body';
 const nav = document.querySelector('nav');
@@ -39,9 +39,9 @@ async function render() {
   scene.background = new THREE.Color(light.value === 'night' ? 0x435171 : 0xdce5f1);
   scene.fog = null;
 
-  const portrait = ['head', 'tilt', 'face'].includes(mode);
+  const portrait = ['head', 'tilt', 'face', 'blink'].includes(mode);
   const close = portrait || mode === 'gear' || mode === 'arms';
-  const [w, h] = close ? [800, 760] : [896, 1024];
+  const [w, h] = mode === 'blink' ? [800, 420] : close ? [800, 760] : [896, 1024];
   const camera = new THREE.PerspectiveCamera(close ? 22.5 : 30, w/h, 0.03, 95);
   camera.layers.enable(THIRD_PERSON_LAYER);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -78,9 +78,9 @@ async function render() {
     const center = new THREE.Vector3(.054, height, -.074);
     let distance = mode === 'pose' ? 4.25 : 3.67;
     if (portrait) {
-      const face = mode === 'face';
+      const face = mode === 'face' || mode === 'blink';
       center.set(0, face ? .004 : .082, 0);
-      distance = face ? 1.25 : mode === 'tilt' ? 1.9 : 1.64;
+      distance = mode === 'blink' ? .65 : face ? 1.25 : mode === 'tilt' ? 1.9 : 1.64;
     } else if (mode === 'arms') {
       center.set(0, 1.13, 0);
       distance = 1.85;
@@ -111,6 +111,19 @@ async function render() {
     for (const pitch of [35, -25, 70, -55]) {
       // From below the tail fills the +120° camera. Inspect the opposite side.
       for (const yaw of [0, 55, pitch === -55 ? -120 : 120, 180]) capture(yaw, pitch);
+    }
+  } else if (mode === 'blink') {
+    // Use the game reaction strength so the VRM's blink override is exercised.
+    for (const [key, label] of [['', '待机'], ['happy','微笑'], ['angry','生气'], ['surprised','惊讶']]) {
+      for (const yaw of [0, 60]) {
+        for (const weight of [0, .5, .75, 1]) {
+          actor.expressions.reset();
+          if (key) actor.expressions.setWeight(key, .85);
+          actor.expressions.setWeight('blink', weight);
+          actor.expressions.update(1/60);
+          capture(yaw, 0, label + ' · 眨眼 ' + weight*100 + '%');
+        }
+      }
     }
   } else if (mode === 'face') {
     for (const [key, label] of [['happy','微笑'], ['blink','眨眼'], ['surprised','惊讶'], ['angry','生气'], ['aa','口型']]) {
