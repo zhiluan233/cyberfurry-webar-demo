@@ -81,7 +81,7 @@ test('guide facial expressions and lip sync drive nonempty morphs and reset to n
   actor.getVisualRoot().traverse(mesh => {
     if (mesh.morphTargetInfluences) faces.push(mesh);
   });
-  for (const key of ['blink', 'happy', 'speech']) {
+  for (const key of ['blink', 'happy', 'angry', 'surprised', 'speech']) {
     if (key === 'speech') preview.speaking = true;
     else preview.setWeight(key, 1);
     preview.update(1 / 60);
