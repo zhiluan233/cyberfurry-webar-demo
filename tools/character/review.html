@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>雪岚 · 多视角检查</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; padding: 22px; color: #232e48; background: #f8f9fc; font: 15px system-ui, sans-serif }
+    header, nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+    header { justify-content: space-between; margin-bottom: 18px }
+    h1 { margin: 0; font-size: 22px }
+    a, select { text-decoration: none; font: inherit; color: #506080; border-radius: 8px; padding: 7px 12px; border: 1px solid #dfe5ef; background: white }
+    a[aria-current] { background: #49418b; color: white; border-color: #49418b }
+    main { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px }
+    figure { position: relative; background: #dfe7f0; margin: 0; overflow: hidden; border-radius: 10px }
+    canvas { width: 100%; display: block }
+    figcaption { position: absolute; left: 9px; top: 9px; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; color: #38466b; background: #ffffffde }
+    @media (max-width: 870px) { main { grid-template-columns: repeat(2, 1fr) } body { padding: 12px } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>雪岚 · 多视角检查</h1>
+    <nav aria-label="检查项目">
+      <select aria-label="光照">
+        <option value="day">日光</option>
+        <option value="morning">清晨</option>
+        <option value="studio">摄影棚</option>
+        <option value="sunset">日落</option>
+        <option value="night">夜景</option>
+      </select>
+    </nav>
+  </header>
+  <main></main>
+  <script type="module" src="./review.js"></script>
+</body>
+</html>

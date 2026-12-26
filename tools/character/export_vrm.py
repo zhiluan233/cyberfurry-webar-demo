@@ -37,21 +37,21 @@ def skeleton():
 
     chain(None, [
         ("hips", (0, .78, 0)), ("spine", (0, .86, 0)), ("chest", (0, 1.01, 0)),
-        ("upperChest", (0, 1.13, 0)), ("neck", (0, 1.225, 0)), ("head", (0, 1.393, 0)),
+        ("upperChest", (0, 1.08, 0)), ("neck", (0, 1.162, 0)), ("head", (0, 1.35, 0)),
     ], (0, 1.54, 0))
     for side, sign in (("left", 1), ("right", -1)):
         def point(x, y, z=0):
             return sign * x, y, z
 
         chain("upperChest", [
-            (side + "Shoulder", point(.086, 1.152)),
-            (side + "UpperArm", point(.19, 1.152)),
-            (side + "LowerArm", point(.446, 1.152)),
-            (side + "Hand", point(.656, 1.152)),
-        ], point(.731, 1.152))
+            (side + "Shoulder", point(.044, 1.115)),
+            (side + "UpperArm", point(.122, 1.115)),
+            (side + "LowerArm", point(.25, 1.115)),
+            (side + "Hand", point(.4755, 1.115)),
+        ], point(.602, 1.115))
         chain("hips", [
             (side + "UpperLeg", point(.091, .75)),
-            (side + "LowerLeg", point(.091, .415, .012)),
+            (side + "LowerLeg", point(.091, .455, .012)),
             (side + "Foot", point(.091, .094)),
             (side + "Toes", point(.091, .04, .11)),
         ], point(.091, .04, .18))

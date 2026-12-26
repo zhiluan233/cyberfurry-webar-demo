@@ -31,6 +31,8 @@ npm run preview
 
 [Blender 4.2 工程](art/yuki.blend) 保留细分前的网格、骨骼权重、`Pigment` 顶点色和表情形态键。可在编辑模式用 `Select ·` 开头的顶点组选中部件。网页加载的是 [VRM 1.0](public/assets/models/yuki.vrm)，含 22 个人形骨骼和一根独立尾骨。面部支持眨眼、微笑、生气、惊讶和张嘴。角色库仅用于观察比例与轮廓，工程没有链接或打包参考模型。
 
+启动 `npm run dev` 后，打开 [多视角检查页](http://localhost:5173/tools/character/review.html) 可以复查当前 VRM。页面固定每组动作的时间点，分别输出全身、头部、俯仰、表情、动作、服装和肩部七组画面。可以切换五种光照，或直接打开 `?view=arms&light=studio` 检查抬臂。检查页只在开发环境使用。
+
 以下命令从 [角色脚本](tools/character/) 重新生成 `dist/character/yuki.blend` 并写入网页使用的 VRM。需先安装 Blender 4.2，按本机路径调整可执行文件。脚本不会读取或覆盖 `art/yuki.blend` 中的手动修改。直接编辑该工程后，需要另行导出 VRM。
 
 ```powershell

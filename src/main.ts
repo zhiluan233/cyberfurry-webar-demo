@@ -705,7 +705,7 @@ async function bootstrap(): Promise<void> {
       }
       const tail = slots[i].tail;
       if (tail && simulationDelta > 0) {
-        tail.rotation.y = 0.19 * Math.sin(elapsedTime * 2.25 + i);
+        tail.rotation.y = -0.74 + 0.19 * Math.sin(elapsedTime * 2.25 + i);
         tail.rotation.z = 0.08 * Math.sin(elapsedTime * 3.4 + i);
       }
     }

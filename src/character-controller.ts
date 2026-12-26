@@ -604,8 +604,8 @@ export class CharacterController {
     if (this.sitting && !this.manipulating) {
       this.restoreHeadOverlay();
       this.restoreSeatedPosture();
-      this.poseRestorer?.();
       this.armSpread?.restore();
+      this.poseRestorer?.();
       this.procedural?.restoreFootIK();
       this.setMotionState('idle');
       this.mixer?.update(delta);
@@ -614,7 +614,7 @@ export class CharacterController {
       }
       this.applySeatedPosture();
       this.poseApplier?.(name => this.getBone(name), this.poseBasis, false);
-      this.armSpread?.apply();
+      this.applyArmSpread();
       this.applyHeadNodOverlay();
       this.vrm?.update(delta);
       this.syncCapsuleDebug();
@@ -711,8 +711,8 @@ export class CharacterController {
     }
     if (this.manipulating && this.mode === 'manual' && !this.route) this.movementIntent = this.joystick.length() > 0.08;
     const moving = canDriveMotion && this.movementIntent;
-    this.poseRestorer?.();
     this.armSpread?.restore();
+    this.poseRestorer?.();
     this.procedural?.restoreFootIK();
     this.setMotionState(!this.grounded && !this.manipulating ? 'jump' : moving ? 'walk' : 'idle');
     // Apply configured animation speedScale; non-rootmotion walk clips also scale with base moveSpeed relative to 1.1 m/s.
@@ -765,11 +765,17 @@ export class CharacterController {
       this.procedural?.applyFootIK();
     }
     this.poseApplier?.(name => this.getBone(name), this.poseBasis, moving);
-    this.armSpread?.apply();
+    this.applyArmSpread();
     this.applyHeadNodOverlay();
     this.vrm?.update(delta);
     this.emitMotionEvents(moving, supported, reportedSpeed, preFallVelocityY);
     this.syncCapsuleDebug();
+  }
+
+  private applyArmSpread(): void {
+    const fitGuide = this.procedural?.relaxedStance && !this.previewAction && !this.currentAction
+      && this.locomotionStyle !== 'crawl' && this.locomotionStyle !== 'ladder';
+    this.armSpread?.apply(fitGuide);
   }
 
   private restoreHeadOverlay(): void {

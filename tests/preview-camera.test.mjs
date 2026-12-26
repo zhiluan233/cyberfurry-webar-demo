@@ -64,3 +64,28 @@ test('arm spread remains symmetric and reversible through repeated pose updates'
   assert.ok(left.quaternion.angleTo(initial[0]) < 1e-6);
   assert.ok(right.quaternion.angleTo(initial[1]) < 1e-6);
 });
+
+test('guide shoulder lift preserves the raised arm direction and clears the jacket at rest', () => {
+  const { getBone } = createDemoCharacter();
+  const left = getBone('leftUpperArm');
+  const right = getBone('rightUpperArm');
+  const clavicle = getBone('leftShoulder');
+  clavicle.rotation.z = -0.08;
+  left.rotation.set(-0.18, 0.12, 0.65);
+  right.rotation.z = 1.43;
+  const initial = [left, right, clavicle].map(b => b.quaternion.clone());
+  const orientation = initial[2].clone().multiply(initial[0]);
+  const layer = new ArmSpread(getBone, new THREE.Quaternion());
+  for (let frame = 0; frame < 60; frame++) {
+    layer.apply(true);
+    assert.ok(clavicle.rotation.z > 0.12);
+    assert.ok(right.rotation.z < 1.3);
+    assert.ok(clavicle.quaternion.clone().multiply(left.quaternion).angleTo(orientation) < 1e-6);
+    layer.restore();
+  }
+  // Unmodified poses on imported models must remain untouched.
+  layer.apply();
+  for (const [i, bone] of [left, right, clavicle].entries()) {
+    assert.ok(bone.quaternion.angleTo(initial[i]) < 1e-6);
+  }
+});

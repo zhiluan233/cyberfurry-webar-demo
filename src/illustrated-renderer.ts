@@ -47,9 +47,11 @@ const surfaceFinish = /* glsl */ `
     float band = 1.0 - smoothstep(0.003, 0.011, abs(ribbon - 1.516));
     float sheen = band * smoothstep(0.0, 0.55, normal.y) * smoothstep(0.12, 0.7, normal.z);
     painted += vec3(0.33, 0.34, 0.40) * sheen * (0.22 + 0.78 * painted);
-    // Under the fringe the eye area receives soft coloured bounce light.
-    float face = smoothstep(0.035, 0.115, p.z) * (1.0 - smoothstep(1.38, 1.43, p.y));
-    painted += face * diffuseColor.rgb * vec3(0.11, 0.085, 0.075);
+    // A softer key across the orbital recesses keeps a hard shadow boundary
+    // from tracing the eye sockets as the character turns.
+    float face = smoothstep(-0.042, 0.060, p.z) * (1.0 - smoothstep(1.395, 1.446, p.y));
+    vec3 fill = bounce * 0.88 + diffuseColor.rgb * vec3(0.36, 0.33, 0.36);
+    painted = mix(painted, fill, 0.81 * face);
   #endif
   #ifdef PARK_LIGHT
     vec3 world = cameraPosition - vViewPosition * mat3(viewMatrix);
