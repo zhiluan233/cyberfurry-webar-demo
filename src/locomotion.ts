@@ -211,6 +211,7 @@ const GROUND_GAITS: Partial<Record<LocomotionStyle, GroundGait>> = {
  * Missing optional bones (toes, chest, shoulders, etc.) are safely ignored.
  */
 export class ProceduralLocomotion {
+  relaxedStance = false;
   private readonly bones = new Map<VRMHumanBoneName, BoneState>();
   private readonly rotation = new THREE.Quaternion();
   private readonly poseBasis = new THREE.Quaternion();
@@ -385,6 +386,7 @@ export class ProceduralLocomotion {
     this.idlePose(bounce);
     this.gaitPose(style, bounce);
     if (grounded && GROUND_GAITS[style]) this.groundGaitPose(style, GROUND_GAITS[style]!, bounceEnabled);
+    if (grounded && this.relaxedStance && style === 'walk') this.relaxStance(1 - this.activity);
 
     if (!grounded && style !== 'swim' && style !== 'ladder') {
       this.airTime += delta;
@@ -625,6 +627,28 @@ export class ProceduralLocomotion {
   private add(name: VRMHumanBoneName, x = 0, y = 0, z = 0): void {
     const pose = this.bones.get(name)?.pose;
     if (pose) { pose.x += x; pose.y += y; pose.z += z; }
+  }
+
+  /** Offset the weight over one foot. Fade out before solving contacts for a step. */
+  private relaxStance(rest: number): void {
+    const breath = Math.sin(this.time * 1.9);
+    this.offset.x += rest * 0.034;
+    this.offset.y -= rest * 0.008;
+    this.add('hips', 0, -0.07 * rest, 0.028 * rest);
+    this.add('spine', 0, 0.06 * rest, 0.044 * rest);
+    this.add('chest', -0.03 * rest, 0, -0.044 * rest);
+    this.add('head', 0.012 * rest, 0.16 * rest, -0.082 * rest);
+    for (const side of ['left', 'right'] as const) {
+      const sign = side === 'left' ? 1 : -1;
+      const lean = (0.088 * sign - 0.055) * rest;
+      const step = (sign === 1 ? -0.055 : 0.066) * rest;
+      this.add(`${side}UpperLeg`, step, 0.105 * sign * rest, lean);
+      this.add(`${side}Foot`, -step, 0.04 * sign * rest, -lean - 0.028 * rest);
+      this.add(`${side}Shoulder`, 0, 0, -sign * 0.10 * rest);
+      this.add(`${side}UpperArm`, (0.12 + 0.08 * sign) * rest, 0, sign * (0.138 + breath * 0.018) * rest);
+      this.add(`${side}LowerArm`, 0, -sign * (0.12 + 0.026 * breath) * rest, -0.06 * sign * rest);
+      this.add(`${side}Hand`, -0.38 * sign * rest, 0, sign * 0.04 * rest);
+    }
   }
 
   private idlePose(bounce: number): void {

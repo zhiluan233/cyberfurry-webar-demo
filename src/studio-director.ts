@@ -827,7 +827,6 @@ export class PhotoStudioController {
   cinematicMode: CinematicMode = 'off';
   private bulletAngle = 0;
   private recorder: MediaRecorder | null = null;
-  private recordedChunks: Blob[] = [];
   recording = false;
 
   setPhotoMode(enabled: boolean): void {
@@ -842,26 +841,34 @@ export class PhotoStudioController {
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
     transparent: boolean,
-    hiddenForCutout: THREE.Object3D[],
+    hiddenForCutout: readonly THREE.Object3D[],
+    hiddenForPhoto: readonly THREE.Object3D[] = [],
+    renderFrame = () => renderer.render(scene, camera),
   ): void {
     const prevBg = scene.background;
     const prevFog = scene.fog;
     const prevClearAlpha = renderer.getClearAlpha();
-    const prevVis = hiddenForCutout.map(obj => obj.visible);
-    if (transparent) {
-      scene.background = null;
-      scene.fog = null;
-      renderer.setClearAlpha(0);
-      for (const obj of hiddenForCutout) obj.visible = false;
-    }
-    renderer.render(scene, camera);
-    const dataUrl = renderer.domElement.toDataURL('image/png');
-    if (transparent) {
-      scene.background = prevBg;
-      scene.fog = prevFog;
-      renderer.setClearAlpha(prevClearAlpha);
-      hiddenForCutout.forEach((obj, i) => { obj.visible = prevVis[i]; });
-      renderer.render(scene, camera);
+    const hidden = transparent ? [...hiddenForCutout, ...hiddenForPhoto] : hiddenForPhoto;
+    const visible = hidden.filter(obj => obj.visible);
+    let dataUrl: string;
+    try {
+      for (const obj of visible) obj.visible = false;
+      if (transparent) {
+        scene.background = null;
+        scene.fog = null;
+        renderer.setClearAlpha(0);
+      }
+      renderFrame();
+      dataUrl = this.filteredFrame(renderer.domElement).toDataURL('image/png');
+      if (dataUrl === 'data:,') throw new Error('画面尺寸超出浏览器限制，请缩小窗口后重试');
+    } finally {
+      for (const obj of visible) obj.visible = true;
+      if (transparent) {
+        scene.background = prevBg;
+        scene.fog = prevFog;
+        renderer.setClearAlpha(prevClearAlpha);
+      }
+      if (transparent || visible.length) renderFrame();
     }
     const link = document.createElement('a');
     link.download = `cyberfurry-${transparent ? 'cutout' : 'photo'}-${Date.now()}.png`;
@@ -869,47 +876,75 @@ export class PhotoStudioController {
     link.click();
   }
 
+  private filteredFrame(canvas: HTMLCanvasElement): HTMLCanvasElement {
+    // CSS filters affect the displayed canvas, but are absent from its pixel buffer.
+    const filter = canvas.style.filter;
+    if (!filter || filter === 'none') return canvas;
+    const frame = document.createElement('canvas');
+    frame.width = canvas.width;
+    frame.height = canvas.height;
+    const ctx = frame.getContext('2d');
+    if (!ctx || !('filter' in ctx)) return canvas;
+    ctx.filter = filter;
+    ctx.drawImage(canvas, 0, 0);
+    return frame;
+  }
+
+  private saveClip(chunks: Blob[], type: string): void {
+    const url = URL.createObjectURL(new Blob(chunks, { type }));
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    const link = document.createElement('a');
+    link.download = `cyberfurry-clip-${Date.now()}.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`;
+    link.href = url;
+    link.click();
+  }
+
   toggleRecording(canvas: HTMLCanvasElement, onFinished: (saved: boolean) => void): boolean {
-    if (this.recording && this.recorder) {
-      this.recorder.stop();
+    // Keep ownership until the asynchronous final dataavailable and stop events.
+    if (this.recorder) {
+      if (this.recording && this.recorder.state !== 'inactive') this.recorder.stop();
       this.recording = false;
       return false;
     }
     if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
       throw new Error('当前浏览器不支持 Canvas 录屏');
     }
+    const mimeType = ['video/webm;codecs=vp9', 'video/webm'].find(type => MediaRecorder.isTypeSupported?.(type));
     const stream = canvas.captureStream(30);
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : MediaRecorder.isTypeSupported('video/webm')
-        ? 'video/webm'
-        : '';
-    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    this.recordedChunks = [];
-    recorder.ondataavailable = event => {
-      if (event.data.size > 0) this.recordedChunks.push(event.data);
-    };
-    recorder.onstop = () => {
-      if (this.recordedChunks.length) {
-        const blob = new Blob(this.recordedChunks, { type: mimeType || 'video/webm' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.download = `cyberfurry-clip-${Date.now()}.webm`;
-        link.href = url;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 4000);
-        onFinished(true);
-      } else {
-        onFinished(false);
-      }
-      this.recordedChunks = [];
-      this.recorder = null;
-      this.recording = false;
-    };
-    recorder.start();
-    this.recorder = recorder;
-    this.recording = true;
-    return true;
+    const release = () => stream.getTracks().forEach(track => track.stop());
+    try {
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const chunks: Blob[] = [];
+      const finish = (success: boolean) => {
+        if (this.recorder !== recorder) return;
+        this.recorder = null;
+        this.recording = false;
+        release();
+        let saved = false;
+        try {
+          if (success && chunks.length) {
+            this.saveClip(chunks, recorder.mimeType || chunks[0].type || mimeType || 'video/webm');
+            saved = true;
+          }
+        } catch (error) {
+          console.error('短视频导出失败', error);
+        }
+        chunks.length = 0;
+        onFinished(saved);
+      };
+      recorder.ondataavailable = event => {
+        if (this.recorder === recorder && event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onerror = () => finish(false);
+      recorder.onstop = () => finish(true);
+      recorder.start();
+      this.recorder = recorder;
+      this.recording = true;
+      return true;
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   updateCinematic(delta: number, camera: THREE.PerspectiveCamera, focus: CharacterController): number {

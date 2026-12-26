@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { SkyDome } from './sky-dome';
 
 export type AtmospherePreset = 'day' | 'morning' | 'sunset' | 'night' | 'studio';
 export type VisualFilter = 'normal' | 'dreamy' | 'retro' | 'anime' | 'neon';
@@ -24,23 +25,23 @@ interface PresetConfig {
 export const ATMOSPHERE_PRESETS: Record<AtmospherePreset, PresetConfig> = {
   day: {
     label: '晴朗午后',
-    skyTop: 0x4ca6c8,
-    skyBottom: 0xbde6dc,
-    fogColor: 0x9bd4cc,
-    fogDensity: 0.018,
-    hemiSky: 0xeef7ff,
-    hemiGround: 0x62735e,
-    hemiIntensity: 1.18,
-    sunColor: 0xfff7ea,
-    sunIntensity: 2.05,
-    sunPosition: [9, 15, 7],
+    skyTop: 0x197fdf,
+    skyBottom: 0xcceefe,
+    fogColor: 0xc3e0fa,
+    fogDensity: 0.016,
+    hemiSky: 0xe1eeff,
+    hemiGround: 0xe2d5cd,
+    hemiIntensity: 1.28,
+    sunColor: 0xfff2dd,
+    sunIntensity: 1.96,
+    sunPosition: [12, 13, 5],
     isNight: false,
     studioBackdrop: false,
   },
   morning: {
     label: '清晨薄雾',
-    skyTop: 0x89b8d9,
-    skyBottom: 0xf4e3cf,
+    skyTop: 0x80beee,
+    skyBottom: 0xffe4d2,
     fogColor: 0xdce6df,
     fogDensity: 0.032,
     hemiSky: 0xfff2e3,
@@ -54,8 +55,8 @@ export const ATMOSPHERE_PRESETS: Record<AtmospherePreset, PresetConfig> = {
   },
   sunset: {
     label: '橘色日落',
-    skyTop: 0x463d78,
-    skyBottom: 0xf69d6e,
+    skyTop: 0x695497,
+    skyBottom: 0xffaa69,
     fogColor: 0xe29d7b,
     fogDensity: 0.022,
     hemiSky: 0xffc69d,
@@ -69,8 +70,8 @@ export const ATMOSPHERE_PRESETS: Record<AtmospherePreset, PresetConfig> = {
   },
   night: {
     label: '星夜萤火',
-    skyTop: 0x071022,
-    skyBottom: 0x172b45,
+    skyTop: 0x0c153d,
+    skyBottom: 0x385388,
     fogColor: 0x0f1f33,
     fogDensity: 0.026,
     hemiSky: 0x6a90c4,
@@ -111,7 +112,7 @@ export class AtmosphereController {
   preset: AtmospherePreset = 'day';
   filter: VisualFilter = 'normal';
   rimLightEnabled = false;
-  readonly skyDome: THREE.Mesh | null;
+  readonly skyDome: SkyDome | null;
   readonly studioGroup = new THREE.Group();
   readonly studioColliders: THREE.Mesh[] = [];
   readonly customMapGroup = new THREE.Group();
@@ -119,7 +120,7 @@ export class AtmosphereController {
   customMapName: string | null = null;
   private readonly rimLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.DirectionalLight;
-  private readonly skyUniforms: { uTop: { value: THREE.Color }; uBottom: { value: THREE.Color } } | null;
+  private parkSky = true;
   private readonly shadowOffset = new THREE.Vector3();
 
   constructor(
@@ -135,7 +136,9 @@ export class AtmosphereController {
     this.sunlight.shadow.camera.bottom = -14;
     this.sunlight.shadow.camera.near = 1;
     this.sunlight.shadow.camera.far = 48;
-    this.sunlight.shadow.bias = -0.0005;
+    this.sunlight.shadow.bias = -0.00016;
+    this.sunlight.shadow.normalBias = 0.012;
+    this.sunlight.shadow.radius = 1.7;
     this.scene.add(this.sunlight.target);
 
     this.rimLight = new THREE.DirectionalLight(0xc2f0ff, 0);
@@ -146,41 +149,8 @@ export class AtmosphereController {
     this.fillLight.position.set(4, 3, 6);
     this.scene.add(this.fillLight);
 
-    if (typeof document !== 'undefined') {
-      this.skyUniforms = {
-        uTop: { value: new THREE.Color(ATMOSPHERE_PRESETS.day.skyTop) },
-        uBottom: { value: new THREE.Color(ATMOSPHERE_PRESETS.day.skyBottom) },
-      };
-      const skyMat = new THREE.ShaderMaterial({
-        uniforms: this.skyUniforms,
-        side: THREE.BackSide,
-        depthWrite: false,
-        vertexShader: /* glsl */ `
-          varying vec3 vWorldPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = position;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          varying vec3 vWorldPos;
-          uniform vec3 uTop;
-          uniform vec3 uBottom;
-          void main() {
-            float h = normalize(vWorldPos).y;
-            float t = smoothstep(-0.08, 0.55, h);
-            gl_FragColor = vec4(mix(uBottom, uTop, t), 1.0);
-          }
-        `,
-      });
-      this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(62, 24, 16), skyMat);
-      this.skyDome.renderOrder = -10;
-      this.scene.add(this.skyDome);
-    } else {
-      this.skyUniforms = null;
-      this.skyDome = null;
-    }
+    this.skyDome = typeof document !== 'undefined' ? new SkyDome() : null;
+    if (this.skyDome) this.scene.add(this.skyDome);
 
     // Studio backdrop (clean cyclorama floor + curved wall)
     this.studioGroup.name = 'Photo Studio Backdrop';
@@ -215,6 +185,12 @@ export class AtmosphereController {
   get isStudio(): boolean { return ATMOSPHERE_PRESETS[this.preset].studioBackdrop; }
   get hasCustomMap(): boolean { return this.customMapColliders.length > 0 && this.customMapGroup.visible; }
 
+  setParkSky(visible: boolean): void {
+    this.parkSky = visible;
+    const cfg = ATMOSPHERE_PRESETS[this.preset];
+    this.skyDome?.setPalette(this.preset, cfg.skyTop, cfg.skyBottom, this.parkSky);
+  }
+
   applyPreset(preset: AtmospherePreset, inAR = false): void {
     this.preset = preset;
     const cfg = ATMOSPHERE_PRESETS[preset];
@@ -225,13 +201,12 @@ export class AtmosphereController {
     this.sunlight.intensity = cfg.sunIntensity;
     this.shadowOffset.set(...cfg.sunPosition);
     this.sunlight.position.copy(this.shadowOffset);
-    this.skyUniforms?.uTop.value.setHex(cfg.skyTop);
-    this.skyUniforms?.uBottom.value.setHex(cfg.skyBottom);
+    this.setParkSky(this.parkSky);
+    if (this.skyDome) this.skyDome.visible = !inAR;
 
     if (!inAR) {
       this.scene.background = new THREE.Color(cfg.skyBottom);
       this.scene.fog = new THREE.FogExp2(cfg.fogColor, cfg.fogDensity);
-      if (this.skyDome) this.skyDome.visible = true;
     }
     this.studioGroup.visible = !inAR && cfg.studioBackdrop && !this.customMapGroup.visible;
     this.syncRimLights();
@@ -243,9 +218,13 @@ export class AtmosphereController {
   }
 
   private syncRimLights(): void {
-    const boost = this.rimLightEnabled || this.preset === 'studio' || this.preset === 'night';
-    this.rimLight.intensity = this.rimLightEnabled ? 1.35 : this.preset === 'studio' ? 0.95 : this.preset === 'night' ? 0.65 : 0;
-    this.fillLight.intensity = boost ? (this.rimLightEnabled ? 0.85 : 0.45) : 0;
+    // Cool rim and a low, warm bounce opposite the key keep faces legible in open shade.
+    const day = this.preset === 'day';
+    this.fillLight.position.set(day ? -5 : 4, day ? 1.5 : 3, 6);
+    const rim = { day: 0.27, morning: 0.12, sunset: 0.18, night: 0.45, studio: 0.95 };
+    const fill = { day: 0.36, morning: 0.52, sunset: 0.48, night: 0.48, studio: 0.45 };
+    this.rimLight.intensity = this.rimLightEnabled ? 1.35 : rim[this.preset];
+    this.fillLight.intensity = this.rimLightEnabled ? 0.85 : fill[this.preset];
   }
 
   setVisualFilter(filter: VisualFilter, canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer): void {
@@ -256,13 +235,16 @@ export class AtmosphereController {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * spec.pixelScale);
   }
 
-  updateShadowFollow(focus: THREE.Vector3, cameraPos: THREE.Vector3): void {
+  updateShadowFollow(focus: THREE.Vector3, cameraPos: THREE.Vector3, time = 0): void {
     // Snap focus to a 0.5m grid to prevent shadow edge shimmer while moving
     const sx = Math.round(focus.x * 2) * 0.5;
     const sz = Math.round(focus.z * 2) * 0.5;
     this.sunlight.target.position.set(sx, 0, sz);
     this.sunlight.position.set(sx + this.shadowOffset.x, this.shadowOffset.y, sz + this.shadowOffset.z);
-    if (this.skyDome) this.skyDome.position.set(cameraPos.x, 0, cameraPos.z);
+    if (this.skyDome?.visible) {
+      this.skyDome.position.copy(cameraPos);
+      this.skyDome.update(time);
+    }
   }
 
   async loadCustomMap(file: File): Promise<number> {
@@ -316,6 +298,7 @@ export class AtmosphereController {
   }
 
   setARVisibility(inAR: boolean): void {
+    this.customMapGroup.visible = !inAR && this.customMapGroup.children.length > 0;
     if (this.skyDome) this.skyDome.visible = !inAR;
     if (inAR) {
       this.studioGroup.visible = false;

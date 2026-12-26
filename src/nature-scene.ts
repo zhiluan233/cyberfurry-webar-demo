@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { LocomotionStyle } from './locomotion';
+import { createParkFoliage } from './park-scenery';
 
 export type SurfaceType = 'grass' | 'stone' | 'wood' | 'water' | 'sand' | 'track';
 
@@ -70,17 +71,19 @@ function createProceduralTexture(
   const rand = seededRandom(kind.charCodeAt(0) * 9973 + repeatX * 31);
 
   if (kind === 'grass') {
-    ctx.fillStyle = '#68936d';
+    ctx.fillStyle = '#93bd70';
     ctx.fillRect(0, 0, size, size);
     for (let i = 0; i < 1600; i += 1) {
       const x = rand() * size;
       const y = rand() * size;
       const shade = rand();
-      ctx.fillStyle = shade > 0.65 ? 'rgba(136,184,132,0.34)' : shade > 0.3 ? 'rgba(72,118,82,0.3)' : 'rgba(104,154,108,0.28)';
-      ctx.fillRect(x, y, 2, 4 + rand() * 5);
+      ctx.fillStyle = shade > 0.65 ? '#dded863d' : shade > 0.3 ? '#55987545' : '#a9d17859';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 2 + rand() * 6, 1.3 + rand() * 2, -0.58 + rand() * 0.7, 0, Math.PI * 2);
+      ctx.fill();
     }
   } else if (kind === 'sand') {
-    ctx.fillStyle = '#cfc7ab';
+    ctx.fillStyle = '#dbc6a6';
     ctx.fillRect(0, 0, size, size);
     for (let i = 0; i < 2000; i += 1) {
       const x = rand() * size;
@@ -89,9 +92,9 @@ function createProceduralTexture(
       ctx.fillRect(x, y, 2, 2);
     }
   } else if (kind === 'stone') {
-    ctx.fillStyle = '#cfd6cb';
+    ctx.fillStyle = '#dfd5bf';
     ctx.fillRect(0, 0, size, size);
-    ctx.strokeStyle = 'rgba(116,134,126,0.35)';
+    ctx.strokeStyle = 'rgba(162,124,92,0.35)';
     ctx.lineWidth = 3;
     const step = 64;
     for (let y = 0; y < size; y += step) {
@@ -106,7 +109,7 @@ function createProceduralTexture(
       ctx.fillRect(rand() * size, rand() * size, 3, 3);
     }
   } else if (kind === 'wood') {
-    ctx.fillStyle = '#a5744e';
+    ctx.fillStyle = '#af7650';
     ctx.fillRect(0, 0, size, size);
     for (let y = 0; y < size; y += 32) {
       ctx.fillStyle = y % 64 === 0 ? 'rgba(130,85,54,0.22)' : 'rgba(182,134,94,0.15)';
@@ -119,7 +122,7 @@ function createProceduralTexture(
       ctx.fillRect(0, rand() * size, size, 1.5);
     }
   } else if (kind === 'track') {
-    ctx.fillStyle = '#688c9b';
+    ctx.fillStyle = '#58a4b3';
     ctx.fillRect(0, 0, size, size);
     for (let i = 0; i < 1800; i += 1) {
       ctx.fillStyle = rand() > 0.5 ? 'rgba(196,222,230,0.22)' : 'rgba(54,82,94,0.24)';
@@ -132,6 +135,91 @@ function createProceduralTexture(
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(repeatX, repeatY);
+  return texture;
+}
+
+// Staggered limestone slabs with thin, chipped bevels and translucent mineral washes.
+function createPlazaTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1024;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const rand = seededRandom(9599);
+  const grain = seededRandom(415);
+  ctx.fillStyle = '#a59f92';
+  ctx.fillRect(0, 0, 1024, 1024);
+  const tiles = ['#e8dfcc', '#dad4c1', '#e6dbca', '#e3dace', '#ddd8ca'];
+  for (let row = 0; row < 18; row++) {
+    let x = -rand() * 90;
+    while (x < 1024) {
+      const y = row * 58;
+      const w = Math.round(78 + rand() * 62);
+      const chip = 1 + rand() ** 2 * 6;
+      ctx.fillStyle = '#c9beab';
+      ctx.fillRect(x, y, w - 1, 57);
+      ctx.beginPath();
+      ctx.moveTo(x + chip, y + 1);
+      ctx.lineTo(x + w - 4, y + 1);
+      ctx.lineTo(x + w - 2, y + 3);
+      ctx.lineTo(x + w - 2, y + 55 - chip);
+      ctx.lineTo(x + w - 2 - chip, y + 55);
+      ctx.lineTo(x + 3, y + 55);
+      ctx.lineTo(x + 1, y + 53);
+      ctx.lineTo(x + 1, y + chip);
+      ctx.closePath();
+      ctx.fillStyle = tiles[Math.floor(rand() * tiles.length)];
+      ctx.fill();
+      // Keep the mineral bands inside individual slabs, leaving the grout clear.
+      ctx.save();
+      ctx.clip();
+      const origin = y + grain() * 58;
+      const slope = (grain() - 0.5) * 0.76;
+      const phase = grain() * 6;
+      for (let i = 0; i < 4; i++) {
+        const offset = i * 2 + grain() * 5;
+        ctx.beginPath();
+        for (let j = 0; j <= 9; j++) {
+          const along = w * j / 9;
+          const across = origin + slope * (along - w * 0.5) + Math.sin(phase + j * 0.87) * 3;
+          ctx.lineTo(x + along, across + offset + grain() * 2.5);
+        }
+        ctx.strokeStyle = ['#bb947714', '#fffaee3d', '#907f731a', '#fff6dc29'][i];
+        ctx.lineWidth = [8, 2, 1, 4][i];
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.fillStyle = '#fff7de9c';
+      ctx.fillRect(x + chip, y + 1, w - chip - 5, 1.5);
+      ctx.fillRect(x + w - 3, y + 4, 1, 51 - chip);
+      x += w;
+    }
+  }
+  for (let i = 0; i < 7200; i++) {
+    const x = rand() * 1024;
+    const y = rand() * 1024;
+    const w = 0.6 + rand() ** 5 * 16;
+    ctx.fillStyle = i % 3 ? '#fff9e131' : '#956f5627';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w * 1.3, y - w * 0.42);
+    ctx.lineTo(x + w, y + 1.4);
+    ctx.lineTo(x - w, y + w * rand());
+    ctx.fill();
+  }
+  ctx.translate(512, 512);
+  const ring = (radius: number, width: number, color: string) => {
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  };
+  ring(496, 32, '#9eaa9ba8');
+  ring(480, 3, '#d3b681');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
   return texture;
 }
 
@@ -216,15 +304,15 @@ export function createNatureScene(): NatureSceneResult {
   const grass = material(0x709974, 0.95, grassTex);
   const darkGrass = material(0x527e60, 0.93);
   const sand = material(0xcec7ac, 0.94, sandTex);
-  const stone = material(0xa7b9b5, 0.86);
+  const stone = material(0xd9bf9c, 0.86);
   const paleStone = material(0xd3d9cd, 0.84, stoneTex);
-  const slate = material(0x38585f, 0.8);
+  const hedge = material(0x528667, 0.94);
   const wood = material(0xa6744f, 0.84, woodTex);
-  const darkWood = material(0x72533e, 0.88);
-  const metal = material(0x3c6666, 0.45);
+  const darkWood = material(0x965f3f, 0.88);
+  const metal = material(0x315a65, 0.45);
   const white = material(0xe5eee3, 0.72);
-  const coral = material(0xe39a77, 0.75);
-  const mint = material(0x94d7b9, 0.72);
+  const coral = material(0xff8857, 0.75);
+  const mint = material(0x63ceaf, 0.72);
   const trackMaterial = material(0x6b8e9d, 0.88, trackTex);
 
   const add = <T extends THREE.Mesh>(mesh: T, solid = false): T => {
@@ -264,29 +352,67 @@ export function createNatureScene(): NatureSceneResult {
     mesh.position.set(x, y + height / 2, z);
     return add(mesh, solid);
   };
-  const sign = (x: number, z: number, title: string, subtitle: string, color = '#b6dfcb') => {
+  const sign = (x: number, z: number, title: string, subtitle: string, brass = '#eac48d') => {
     if (typeof document === 'undefined') return;
     const canvas = document.createElement('canvas');
     canvas.width = 768;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.fillStyle = '#173937';
+    const finish = ctx.createLinearGradient(0, 0, 0, 256);
+    finish.addColorStop(0, '#9b7455');
+    finish.addColorStop(0.18, '#785343');
+    finish.addColorStop(1, '#493938');
+    ctx.fillStyle = finish;
     ctx.fillRect(0, 0, 768, 256);
-    ctx.fillStyle = color;
-    ctx.fillRect(0, 0, 12, 256);
-    ctx.font = 'bold 50px "Microsoft YaHei", sans-serif';
-    ctx.fillText(title, 40, 106, 685);
-    ctx.fillStyle = '#d3e3d8';
-    ctx.font = '27px "Microsoft YaHei", sans-serif';
-    ctx.fillText(subtitle, 40, 172, 685);
+    const grain = seededRandom(Math.round(100 * x + z));
+    for (let i = 0; i < 130; i++) {
+      const px = grain() * 880 - 160;
+      const py = grain() * 256;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.quadraticCurveTo(px + 100, py + grain() * 15 - 7, px + 70 + grain() * 360, py + grain() * 5);
+      ctx.strokeStyle = i % 3 ? '#2b1b241c' : '#ffdc9f22';
+      ctx.lineWidth = 0.6 + grain() * 3;
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffc985';
+    ctx.fillRect(0, 0, 768, 5);
+    ctx.fillStyle = '#392728';
+    ctx.fillRect(0, 246, 768, 10);
+    ctx.strokeStyle = brass;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(18, 20, 732, 210);
+    ctx.fillStyle = brass;
+    ctx.fillRect(258, 141, 252, 2.5);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff6dc';
+    ctx.font = 'bold 63px "Microsoft YaHei", sans-serif';
+    ctx.fillText(title, 384, 110, 660);
+    ctx.fillStyle = '#ffe3b8';
+    ctx.font = 'bold 35px "Microsoft YaHei", sans-serif';
+    ctx.fillText(subtitle, 384, 196, 660);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.83), new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }));
-    board.position.set(x, 1.24, z);
-    board.rotation.y = Math.atan2(-x, -z);
-    add(board);
-    pole(x, z, 1.25, 0.045, metal);
+    texture.anisotropy = 4;
+    // Box faces have independent, correctly oriented UVs. Only the two broad
+    // faces show lettering. The edges sample an unlettered strip of the finish.
+    const panel = new THREE.BoxGeometry(1.38, 0.46, 0.055);
+    const { normal, uv } = panel.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      if (normal.getZ(i) === 0) uv.setXY(i, 0.041 + uv.getX(i) * 0.018, uv.getY(i));
+    }
+    const board = new THREE.Mesh(panel, new THREE.MeshStandardMaterial({
+      map: texture, roughness: 0.88, emissive: 0xffffff, emissiveMap: texture, emissiveIntensity: 0.18,
+    }));
+    board.castShadow = board.receiveShadow = true;
+    const marker = new THREE.Group();
+    marker.position.set(x, 0, z);
+    marker.rotation.y = Math.atan2(-x, -z);
+    board.position.y = 1.05;
+    marker.add(board, pole(0, 0, 0.82, 0.032, metal));
+    group.add(marker);
+    registerMovable(marker, title);
   };
   let benchIndex = 0;
   const bench = (x: number, z: number, yaw = 0, label?: string) => {
@@ -319,6 +445,8 @@ export function createNatureScene(): NatureSceneResult {
       yaw,
     });
   };
+  const gardenRand = seededRandom(4612);
+  const foliage = createParkFoliage(seededRandom(9802));
   const planter = (x: number, z: number, w: number, d: number, height = 0.65) => {
     const pGroup = new THREE.Group();
     pGroup.position.set(x, 0, z);
@@ -327,15 +455,11 @@ export function createNatureScene(): NatureSceneResult {
     base.castShadow = true; base.receiveShadow = true;
     base.userData.isEnvironmentCollider = true;
     colliders.push(base);
-    const bush = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.25, d * 0.82), darkGrass);
-    bush.position.set(0, height + 0.12, 0);
-    bush.receiveShadow = true;
-    pGroup.add(base, bush);
-    for (let i = 0; i < 5; i += 1) {
-      const flower = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 0), i % 2 ? coral : mint);
-      flower.position.set(-w * 0.32 + w * 0.16 * i, height + 0.27, Math.sin(i * 2) * d * 0.22);
-      pGroup.add(flower);
-    }
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.09, d + 0.06), wood);
+    rim.position.y = height;
+    const flowers = foliage.flowerBed(w, d);
+    flowers.position.y = height;
+    pGroup.add(base, rim, flowers);
     group.add(pGroup);
     registerMovable(pGroup, '公园花箱');
   };
@@ -351,15 +475,8 @@ export function createNatureScene(): NatureSceneResult {
   path(8.5, -4.6, 13, 2.4);
   path(-9, 9.4, 13, 2.1);
   path(7.6, 7, 16.2, 2.1);
-  disk(0, 0, 4.4, paleStone);
-  line(ellipseRoute(0, 0, 3.8, 3.8, 64, 0.029), 0x799b8b, 0.028);
-  line(ellipseRoute(0, 0, 2.4, 2.4, 48, 0.031), 0x99b6a7, 0.018);
-  const eightRoute = Array.from({ length: 41 }, (_, i) => {
-    const phase = i / 40 * Math.PI * 2;
-    return point(Math.sin(phase) * 3.2, Math.sin(phase * 2) * 1.8);
-  });
-  line(eightRoute.map(p => p.clone().setY(0.035)), 0xb2bda8, 0.018);
-  sign(-3.8, 4.5, '运动实验公园', 'LOCOMOTION GARDEN · 21 种步态');
+  disk(0, 0, 4.4, material(0xf4e3c7, 0.94, createPlazaTexture()));
+  sign(-3.8, 4.5, '运动实验公园', 'LOCOMOTION GARDEN · 中央广场');
   bench(-4.3, 1.7, Math.PI / 2, '广场西长椅');
   bench(4.3, 1.7, -Math.PI / 2, '广场东长椅');
   station({ id: 'garden-walk', label: '漫步 · 中央广场', description: '平坦步道观察脚掌落地、膝盖缓冲和手臂反向摆动。', style: 'walk', waypoints: [point(-2.7, 3), point(-2.7, -2.7), point(2.7, -2.7), point(2.7, 3)], cameraPosition: point(8, 11, 7) });
@@ -395,27 +512,32 @@ export function createNatureScene(): NatureSceneResult {
 
   // A direct line crosses the three walls, while alternating gaps form a valid navigation path.
   path(0, -11.9, 8.8, 11.2, paleStone);
-  box(-4.45, 0.38, -11.8, 0.22, 0.76, 10.7, stone);
-  box(4.45, 0.38, -11.8, 0.22, 0.76, 10.7, stone);
+  const sideTrim = foliage.hedgeTrim(10.7, 0.76, 0.22);
+  for (const side of [-1, 1]) {
+    box(4.45 * side, 0.38, -11.8, 0.22, 0.76, 10.7, hedge);
+    const trim = sideTrim.clone();
+    trim.rotation.y = Math.PI / 2;
+    trim.position.set(4.45 * side, 0, -11.8);
+    group.add(trim);
+  }
+  const wallTrim = foliage.hedgeTrim(5.1, 1.4, 0.45);
   for (let i = 0; i < 3; i += 1) {
     const x = i % 2 ? 1 : -1;
     const z = -8.7 - i * 3;
     const wallGroup = new THREE.Group();
     wallGroup.position.set(x, 0, z);
-    const wMesh = new THREE.Mesh(new THREE.BoxGeometry(5.1, 1.4, 0.45), slate);
+    const wMesh = new THREE.Mesh(new THREE.BoxGeometry(5.1, 1.4, 0.45), hedge);
     wMesh.position.y = 0.7; wMesh.castShadow = true; wMesh.receiveShadow = true;
     wMesh.userData.isEnvironmentCollider = true;
     colliders.push(wMesh);
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.08, 0.54), mint);
-    cap.position.y = 1.43; cap.receiveShadow = true;
-    wallGroup.add(wMesh, cap);
+    wallGroup.add(wMesh, wallTrim.clone());
     group.add(wallGroup);
     registerMovable(wallGroup, `迷宫墙 ${i + 1}`);
     disk(i % 2 ? -3.1 : 3.1, z, 0.35, coral, 0.025);
   }
   disk(0, -6.7, 0.5, mint, 0.027);
   disk(0, -16.5, 0.5, coral, 0.027);
-  sign(5.6, -7.6, '02 / 寻路花园', 'NAVIGATION · 直线与绕障对比');
+  sign(5.65, -7.6, '02 / 寻路花园', 'NAVIGATION · 直线与绕障对比');
   station({ id: 'navigation-maze', label: '绕障 · 寻路迷宫', description: '起终点直线穿过三道墙。切换寻路/移动模式对比自动绕障与直线受阻。', style: 'walk', waypoints: [point(0, -6.7), point(0, -16.5)], cameraPosition: point(12, -4, 12) });
 
   // Real stair colliders have exactly 20 cm rises; their painted nosings are decorative.
@@ -561,30 +683,35 @@ export function createNatureScene(): NatureSceneResult {
   station({ id: 'behavior-escort', label: '侧方伴行 · 陪伴练习', description: '移动相机，角色会根据玩家前进方向保持在侧后方，随玩家转弯调整位置。', style: 'walk', behavior: 'escort', waypoints: [point(-2.5, 0)], cameraPosition: point(0, 3, 5.5) });
   station({ id: 'behavior-search', label: '扩圈搜索 · 三环巡视', description: '以广场中心为原点，从内向外检查三圈路点，再返回中央重新搜索。', style: 'walk', behavior: 'search', waypoints: [point(0, 0)], cameraPosition: point(8, 10, 9) });
 
-  // Perimeter trees with multi-tier stylized foliage crowns
-  const foliage = [0x477c5b, 0x548966, 0x679976].map(color => material(color));
+  const tree = (x: number, z: number, height: number, scale: number, palette: number, detailed = false) => {
+    const treeGroup = new THREE.Group();
+    treeGroup.position.set(x, 0, z);
+    const phase = gardenRand() * Math.PI * 2;
+    const trunk = foliage.trunk(height, phase);
+    trunk.position.y = height / 2; trunk.castShadow = true; trunk.receiveShadow = true;
+    trunk.userData.isEnvironmentCollider = true;
+    colliders.push(trunk);
+    const crown = foliage.canopy(palette, detailed, height, scale, phase);
+    crown.position.y = height;
+    crown.scale.setScalar(scale);
+    treeGroup.add(trunk, crown);
+    group.add(treeGroup);
+    registerMovable(treeGroup, '公园树木');
+  };
   for (let i = 0; i < 28; i += 1) {
     const angle = i / 28 * Math.PI * 2;
     const boundaryRadius = 19.3 / Math.max(Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle)));
     const x = Math.cos(angle) * boundaryRadius;
     const z = Math.sin(angle) * boundaryRadius;
     if (Math.abs(x) < 4 && z > 0) continue;
-    const height = 2 + i % 4 * 0.18;
-    const treeGroup = new THREE.Group();
-    treeGroup.position.set(x, 0, z);
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, height, 8), darkWood);
-    trunk.position.y = height / 2; trunk.castShadow = true; trunk.receiveShadow = true;
-    trunk.userData.isEnvironmentCollider = true;
-    colliders.push(trunk);
-    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 1), foliage[i % 3]);
-    crown.position.set(0, height + 0.57, 0);
-    crown.scale.y = 1.18; crown.rotation.y = i * 0.7; crown.castShadow = true;
-    const topCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.68, 1), foliage[(i + 1) % 3]);
-    topCrown.position.set(Math.cos(i) * 0.22, height + 1.45, Math.sin(i) * 0.22);
-    topCrown.castShadow = true;
-    treeGroup.add(trunk, crown, topCrown);
-    group.add(treeGroup);
-    registerMovable(treeGroup, '公园树木');
+    tree(x, z, 2 + i % 4 * 0.18, 0.85 + 0.5 * gardenRand(), i % 8 === 0 ? 3 : i % 3);
+  }
+  // Frame the plaza, leaving clear approaches to the race track and maze.
+  for (const side of [-1, 1]) {
+    tree(side * 5.35, -3.18, 2.54, 1.23, side < 0 ? 3 : 0, true);
+    tree(side * 5.85, -10.7, 2.05, 1.31, side < 0 ? 0 : 3);
+    tree(side * 5.8, -14.3, 2.55, 1.16, 1);
+    planter(side * 4.4, -2.47, 2.42, 0.81, 0.33);
   }
 
   // Stylized Park Lampposts (movable!)
@@ -595,7 +722,7 @@ export function createNatureScene(): NatureSceneResult {
     roughness: 0.3,
   });
   const lampCoords: Array<[number, number]> = [
-    [-4.8, -4.6], [4.8, -4.6], [-4.8, 4.6], [4.8, 4.6],
+    [-5.9, -4.6], [5.9, -4.6], [-4.8, 4.6], [4.8, 4.6],
     [-16.4, -3.5], [-16.4, 5.2], [7.2, 8.6], [16.9, 13.8],
     [7.4, -14.8], [-5.2, -16.8],
   ];
@@ -639,15 +766,12 @@ export function createNatureScene(): NatureSceneResult {
   };
 
   const grassCount = 320;
-  const grassGeo = new THREE.ConeGeometry(0.08, 0.34, 4);
-  grassGeo.translate(0, 0.17, 0);
-  const grassBladeMat = new THREE.MeshStandardMaterial({ color: 0x5d8d63, roughness: 0.92 });
-  const grassInstanced = new THREE.InstancedMesh(grassGeo, grassBladeMat, grassCount);
+  const grassInstanced = new THREE.InstancedMesh(foliage.tuft(false), foliage.material, grassCount);
   grassInstanced.receiveShadow = true;
   const flowerCount = 84;
-  const flowerGeo = new THREE.OctahedronGeometry(0.075, 0);
-  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
-  const flowerInstanced = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+  const flowerInstanced = new THREE.InstancedMesh(foliage.tuft(true), foliage.material, flowerCount);
+  flowerInstanced.receiveShadow = true;
+  grassInstanced.raycast = flowerInstanced.raycast = () => {};
   const pebbleCount = 72;
   const pebbleGeo = new THREE.DodecahedronGeometry(0.11, 0);
   const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x9aa9a4, roughness: 0.88 });
@@ -674,23 +798,20 @@ export function createNatureScene(): NatureSceneResult {
   grassInstanced.instanceMatrix.needsUpdate = true;
   group.add(grassInstanced);
 
-  const flowerPalette = [new THREE.Color(0xf4a582), new THREE.Color(0x9ee6c7), new THREE.Color(0xfbe285), new THREE.Color(0xe7b6ff)];
   let fPlaced = 0;
   for (let tries = 0; tries < 800 && fPlaced < flowerCount; tries += 1) {
     const x = (rand() - 0.5) * 37;
     const z = (rand() - 0.5) * 37;
     if (!isClearMeadow(x, z)) continue;
-    dummy.position.set(x, 0.14 + rand() * 0.08, z);
-    dummy.rotation.set(rand(), rand() * Math.PI, rand());
+    dummy.position.set(x, 0, z);
+    dummy.rotation.set(0, rand() * Math.PI, 0);
     dummy.scale.setScalar(0.75 + rand() * 0.6);
     dummy.updateMatrix();
     flowerInstanced.setMatrixAt(fPlaced, dummy.matrix);
-    flowerInstanced.setColorAt(fPlaced, flowerPalette[fPlaced % flowerPalette.length]);
     fPlaced += 1;
   }
   flowerInstanced.count = fPlaced;
   flowerInstanced.instanceMatrix.needsUpdate = true;
-  if (flowerInstanced.instanceColor) flowerInstanced.instanceColor.needsUpdate = true;
   group.add(flowerInstanced);
 
   for (let i = 0; i < pebbleCount; i += 1) {
@@ -720,15 +841,27 @@ export function createNatureScene(): NatureSceneResult {
   }
   const fireflyGeo = new THREE.BufferGeometry();
   fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
+  // A bright pinpoint and a softer halo, both in the same additive sprite.
+  const pixels = new Uint8Array(32 * 32 * 4).fill(255);
+  for (let i = 0; i < 32 * 32; i++) {
+    const r2 = ((i % 32 - 15.5) ** 2 + (Math.floor(i / 32) - 15.5) ** 2) / 256;
+    pixels[i * 4 + 3] = Math.min(255, 250 * Math.exp(-64 * r2) + 120 * Math.exp(-5 * r2));
+  }
+  const glow = new THREE.DataTexture(pixels, 32, 32);
+  glow.magFilter = glow.minFilter = THREE.LinearFilter;
+  glow.needsUpdate = true;
   const fireflyMat = new THREE.PointsMaterial({
-    color: 0xd9ff8c,
-    size: 0.18,
+    map: glow,
+    color: 0xe6ff9d,
+    size: 0.24,
     transparent: true,
     opacity: 0.85,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const fireflies = new THREE.Points(fireflyGeo, fireflyMat);
+  // Raycaster tests even hidden points with a 1 m radius. Particles must never steal a tap.
+  fireflies.raycast = () => {};
   fireflies.visible = false;
   group.add(fireflies);
 
@@ -789,7 +922,7 @@ export function createNatureScene(): NatureSceneResult {
     }
     const targetEmissive = isNight ? 2.4 : 0.15;
     lampBulbMat.emissiveIntensity = THREE.MathUtils.lerp(lampBulbMat.emissiveIntensity, targetEmissive, Math.min(1, delta * 3));
-    const targetLight = isNight ? 14 : 0;
+    const targetLight = isNight ? 6.5 : 0;
     for (const nl of nightLights) nl.intensity = THREE.MathUtils.lerp(nl.intensity, targetLight, Math.min(1, delta * 3));
 
     fireflies.visible = isNight;

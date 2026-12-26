@@ -29,7 +29,7 @@ import { FIRST_PERSON_LAYER, THIRD_PERSON_LAYER } from './preview-camera';
 import { sampleRigContacts } from './rig-contacts';
 
 type GetBone = (name: VRMHumanBoneName) => THREE.Object3D | null;
-type PreviewRigFactory = () => { scene: THREE.Group; getBone: GetBone };
+export type PreviewRigFactory = () => { scene: THREE.Group; getBone: GetBone };
 
 type Toast = (message: string, error?: boolean) => void;
 
@@ -263,6 +263,7 @@ export class CharacterController {
     return Math.max(this.capsuleRadius * 2.05, this.capsuleHeight * scale);
   }
   get previewing(): boolean { return this.previewAction !== null; }
+  get collisionGuide(): THREE.Object3D | null { return this.capsuleDebug; }
   get previewPaused(): boolean { return this.previewAction?.paused ?? false; }
   get poseBasis(): THREE.Quaternion { return this.procedural?.basis ?? new THREE.Quaternion(); }
 
@@ -351,7 +352,7 @@ export class CharacterController {
     this.vrm?.humanoid.update();
   }
 
-  async loadFile(file: File): Promise<void> {
+  async loadFile(file: File, source: 'local' | 'guide' = 'local'): Promise<void> {
     const objectUrl = URL.createObjectURL(file);
     try {
       const loader = new GLTFLoader();
@@ -411,7 +412,12 @@ export class CharacterController {
       this.rootMotionPrevTime = 0;
       this.initializePose(name => nextVrm.humanoid.getNormalizedBoneNode(name), contacts.feet);
       this.procedural?.configureCrawlContacts(contacts.crawl);
-      await this.loadAnimations(nextVrm);
+      if (source === 'guide') {
+        if (this.procedural) this.procedural.relaxedStance = true;
+        this.setLocomotion('walk');
+      } else {
+        await this.loadAnimations(nextVrm);
+      }
       this.loaded = true;
       this.setMotionState('idle', true);
     } finally {
@@ -486,8 +492,8 @@ export class CharacterController {
     if (this.demoScene) { this.root.remove(this.demoScene); VRMUtils.deepDispose(this.demoScene); }
     this.vrm = null; this.expressionPreview = null; this.mixer = null; this.actions = {}; this.rootMotions.clear(); this.currentAction = null; this.currentActionKey = null; this.rootMotionPrevAction = null; this.rootMotionPrevTime = 0;
     this.sourceFile = null;
-    this.displayName = '关节测试角色';
     const demo = factory();
+    this.displayName = demo.scene.name;
     demo.scene.traverse(object => { object.userData.characterId = this.id; });
     this.normalizeVisualSize(demo.scene);
     this.demoScene = demo.scene;
@@ -968,6 +974,8 @@ export class CharacterController {
       this.capsuleDebug = null;
     }
     this.scene.remove(this.root);
+    this.demoGetBone = null;
+    this.expressionPreview = null;
     this.loaded = false;
   }
 

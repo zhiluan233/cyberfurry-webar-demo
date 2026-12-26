@@ -1,6 +1,9 @@
 import './style.css';
+import { setupHud } from './hud';
+import { icon } from './hud-icons';
+import { IllustratedRenderer } from './illustrated-renderer';
 import * as THREE from 'three';
-import { CharacterController, type ReactionKind } from './character-controller';
+import { CharacterController, type PreviewRigFactory, type ReactionKind } from './character-controller';
 import { loadConfig } from './config';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -45,7 +48,8 @@ interface CharacterSlot {
   interactMode: InteractMode;
   autoGaitApplied: boolean;
   prevY: number;
-  isDemo: boolean;
+  rig?: PreviewRigFactory;
+  tail?: THREE.Object3D;
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -69,14 +73,10 @@ const stopVRMAButton = element<HTMLButtonElement>('stop-vrma');
 const vrmaStatus = element<HTMLElement>('vrma-status');
 const placeButton = element<HTMLButtonElement>('place-character');
 const jumpButton = element<HTMLButtonElement>('jump');
-const expressionToggle = element<HTMLButtonElement>('expression-toggle');
-const expressionPanel = element<HTMLElement>('expression-panel');
 const expressionSpeech = element<HTMLInputElement>('expression-speech');
 const expressionReset = element<HTMLButtonElement>('expression-reset');
 const expressionStatus = element<HTMLElement>('expression-status');
 const expressionKeys = element<HTMLElement>('expression-keys');
-const debugToggle = element<HTMLButtonElement>('debug-toggle');
-const debugPanel = element<HTMLElement>('debug-panel');
 const radiusInput = element<HTMLInputElement>('capsule-radius');
 const heightInput = element<HTMLInputElement>('capsule-height');
 const speedInput = element<HTMLInputElement>('move-speed');
@@ -107,6 +107,7 @@ function toast(message: string, error = false): void {
 }
 
 async function bootstrap(): Promise<void> {
+  const hud = setupHud();
   const config = await loadConfig();
   const locomotionOptions = getAllLocomotionDefinitions(config.animations);
   const defaultLocomotionStyle = getDefaultVrmaLocomotionStyle(config.animations);
@@ -115,7 +116,9 @@ async function bootstrap(): Promise<void> {
   const scene = new THREE.Scene();
 
   const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.03, 95);
-  camera.position.set(0, 1.65, 4.6);
+  // Leave room for the moving tail and raised paw on portrait screens.
+  const portraitDistance = () => THREE.MathUtils.clamp(1.24 / camera.aspect, 2.35, 3.25);
+  camera.position.set(0, 1.13, portraitDistance());
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -134,6 +137,7 @@ async function bootstrap(): Promise<void> {
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor');
 
+  const art = new IllustratedRenderer(renderer);
   const hemisphere = new THREE.HemisphereLight(0xe9f4ff, 0x626b59, 1.15);
   scene.add(hemisphere);
   const sunlight = new THREE.DirectionalLight(0xfff6e9, 2.0);
@@ -164,6 +168,11 @@ async function bootstrap(): Promise<void> {
   const webcam = new WebcamTracker();
   const xrEnvironment = new XREnvironment(scene, config);
 
+  art.surfaces.apply(nature.group, true);
+  art.surfaces.apply(atmosphere.studioGroup);
+  art.surfaces.apply(balls.root);
+  art.surfaces.apply(wind.fanGroup);
+
   // Subtle selection indicator ring beneath active character
   const selectionRing = new THREE.Mesh(
     new THREE.RingGeometry(0.36, 0.44, 32),
@@ -176,7 +185,6 @@ async function bootstrap(): Promise<void> {
   // Multi-character roster
   const slots: CharacterSlot[] = [];
   let activeSlotIndex = 0;
-  let devRigFactory: (() => { scene: THREE.Group; getBone: (name: VRMHumanBoneName) => THREE.Object3D | null }) | null = null;
   let cachedNonARColliders: THREE.Mesh[] = [];
   let collidersDirty = true;
 
@@ -203,6 +211,11 @@ async function bootstrap(): Promise<void> {
     const presenting = renderer.xr.isPresenting;
     const hideMaps = presenting || atmosphere.isStudio || atmosphere.hasCustomMap;
     nature.group.visible = !hideMaps && activeMapId === 'park';
+    atmosphere.setParkSky(!hideMaps && activeMapId !== 'cyber-rooftop');
+    element('map-name').textContent = atmosphere.customMapName ?? (atmosphere.isStudio
+      ? '摄影棚' : MAP_LIST.find(m => m.id === activeMapId)!.label);
+    element('weather-icon').replaceChildren(icon(atmosphere.isNight ? 'moon' : atmosphere.isStudio ? 'camera' : 'sun'));
+    element<HTMLSelectElement>('map-select').value = activeMapId;
     for (const [id, map] of themedMaps) {
       map.group.visible = !hideMaps && activeMapId === id;
     }
@@ -212,10 +225,13 @@ async function bootstrap(): Promise<void> {
   function switchMap(id: MapId): void {
     if (id !== 'park' && !themedMaps.has(id)) {
       const built = createThemedMap(id);
+      art.surfaces.apply(built.group, id !== 'cyber-rooftop');
       scene.add(built.group);
       themedMaps.set(id, built);
     }
     activeMapId = id;
+    tour = false;
+    stationRunning = false;
     if (atmosphere.hasCustomMap) {
       atmosphere.clearCustomMap();
       element<HTMLButtonElement>('clear-custom-map').disabled = true;
@@ -234,10 +250,10 @@ async function bootstrap(): Promise<void> {
       const r = slots.length > 1 ? 1.5 : 0;
       s.controller.place(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r + 1.2));
     });
-    // Re-frame camera cleanly onto the map's scenic centerpiece
+    // Frame the active character and its surroundings together.
     if (!previewCamera.firstPerson) {
-      camera.position.set(0, 3.2, 9.2);
-      const lookAtPt = new THREE.Vector3(0, 1.1, -1.2);
+      camera.position.set(0, 1.52, slots.length > 1 ? 6.4 : 4.82);
+      const lookAtPt = new THREE.Vector3(0, 0.9, 1.2);
       orbit.target.copy(lookAtPt);
       camera.lookAt(lookAtPt);
       camera.rotation.reorder('YXZ');
@@ -252,7 +268,7 @@ async function bootstrap(): Promise<void> {
       gizmoSelection = { kind: 'character' };
       updateGizmo();
     }
-    toast(`已切换至高品质地图：${info?.label ?? id}`);
+    toast(`已切换至：${info?.label ?? id}`);
   }
 
   function createSlot(initialName = '角色'): CharacterSlot {
@@ -280,7 +296,6 @@ async function bootstrap(): Promise<void> {
       interactMode: 'normal',
       autoGaitApplied: false,
       prevY: 0,
-      isDemo: false,
     };
     slots.push(slot);
     return slot;
@@ -327,12 +342,27 @@ async function bootstrap(): Promise<void> {
     applyPersonalityWithProps(slot, chosen);
   }
 
-  createSlot('角色 1');
+  const guide = createSlot('角色 1');
+  let bundledModel: File | undefined;
+  loadingElement.hidden = false;
+  try {
+    const response = await fetch('./assets/models/yuki.vrm');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    bundledModel = new File([await response.blob()], '雪岚.vrm', { type: 'model/gltf-binary' });
+    await guide.controller.loadFile(bundledModel, 'guide');
+    guide.tail = guide.controller.getVisualRoot()?.getObjectByName('tail');
+    guide.controller.place(new THREE.Vector3());
+    guide.controller.root.rotation.y = -0.28;
+  } catch (error) {
+    console.warn('内置 VRM 载入失败', error);
+    toast('内置角色载入失败，可选择本地 VRM 继续', true);
+  } finally {
+    loadingElement.hidden = true;
+  }
   let displayedExpressions: CharacterController['expressions'] | undefined;
 
   if (import.meta.env.DEV) {
     const { createDemoCharacter } = await import('./demo-character');
-    devRigFactory = createDemoCharacter;
     const demoButton = document.createElement('button');
     demoButton.id = 'demo-character';
     demoButton.className = 'wide';
@@ -347,17 +377,13 @@ async function bootstrap(): Promise<void> {
       attachments.clearCharacter(s.controller.id);
       s.controller.useDemoCharacter(createDemoCharacter);
       s.controller.displayName = `关节测试 ${activeSlotIndex + 1}`;
-      s.isDemo = true;
+      s.rig = createDemoCharacter;
+      s.tail = undefined;
       s.controller.place(new THREE.Vector3(activeSlotIndex * 1.4, 0, 0));
       tour = false; stationRunning = false;
       syncAllUI();
       statusCopy.textContent = '开发用关节测试角色';
     });
-    activeSlot().controller.useDemoCharacter(createDemoCharacter);
-    activeSlot().controller.displayName = '关节测试 1';
-    activeSlot().isDemo = true;
-    activeSlot().controller.place(new THREE.Vector3());
-    statusCopy.textContent = '开发用关节测试角色 · 可导入多个 VRM、切换 5 套高品质地图！';
   }
 
   const gizmo = new TransformControls(camera, canvas);
@@ -421,13 +447,14 @@ async function bootstrap(): Promise<void> {
   let hitTestSource: XRHitTestSource | null = null;
   let isARSupported = false;
   let yaw = 0;
-  let pitch = -0.13;
+  let pitch = -Math.atan2(0.26, camera.position.z);
   const pressedKeys = new Set<string>();
   const timer = new THREE.Timer();
   timer.connect(document);
   let elapsedTime = 0;
   let frameCounter = 0;
   let fpsAccumulator = 0;
+  let statsRefresh = 0;
 
   // Reusable scratch objects (zero per-frame allocations)
   const scratchWind = new THREE.Vector3();
@@ -467,7 +494,7 @@ async function bootstrap(): Promise<void> {
 
   updateCameraRotation();
   await detectARSupport();
-  setupTabs();
+
   setupInterface();
   setupJoystick();
   setupCameraControls();
@@ -498,6 +525,10 @@ async function bootstrap(): Promise<void> {
     const worldMeshes = presenting ? xrEnvironment.colliders : getNonARColliders();
     xrEnvironment.update(time, frame, xrReferenceSpace, activeCamera, hitTestSource, worldMeshes);
 
+    const aiming = presenting || (!studio.photoMode && (hud.aiming() || current.mode === 'follow-cursor'));
+    document.body.classList.toggle('aiming', aiming);
+    xrEnvironment.cursorObject.visible &&= aiming;
+    xrEnvironment.anchorMarker.visible &&= !studio.photoMode;
     const cinematicScale = !presenting ? studio.updateCinematic(delta, camera, current) : 1;
     const simulationDelta = presenting
       ? delta
@@ -672,6 +703,11 @@ async function bootstrap(): Promise<void> {
         }
         char.expressions.update(delta);
       }
+      const tail = slots[i].tail;
+      if (tail && simulationDelta > 0) {
+        tail.rotation.y = 0.19 * Math.sin(elapsedTime * 2.25 + i);
+        tail.rotation.z = 0.08 * Math.sin(elapsedTime * 3.4 + i);
+      }
     }
 
     // Selection ring indicator under active character
@@ -691,7 +727,12 @@ async function bootstrap(): Promise<void> {
     }
 
     if (!presenting) {
-      atmosphere.updateShadowFollow(current.loaded ? current.position : camera.position, camera.position);
+      atmosphere.updateShadowFollow(current.loaded ? current.position : camera.position, camera.position, elapsedTime);
+      const outdoor = art.surfaces.outdoor;
+      outdoor.uTime.value = elapsedTime;
+      outdoor.uDaylight.value = atmosphere.isNight ? 0 : atmosphere.preset === 'day' ? 1 : 0.6;
+      if (current.loaded) outdoor.uFeet.value.copy(current.position);
+      else outdoor.uFeet.value.set(0, -20, 0);
       updateBubbleOverlay();
     }
 
@@ -703,7 +744,7 @@ async function bootstrap(): Promise<void> {
       pathLine.visible = !presenting && !studio.photoMode && current.navigator.path.length > 0 && current.navigationMode === 'pathfinding';
     }
 
-    renderer.render(scene, camera);
+    art.render(scene, camera, current.getHeadWorldPosition(scratchHead));
     updateRuntimeStats(delta);
   });
 
@@ -759,7 +800,7 @@ async function bootstrap(): Promise<void> {
       if (!char || !char.loaded || !char.root.visible) continue;
       if (previewCamera.firstPerson && char === activeChar()) continue;
       char.getHeadWorldPosition(scratchHead);
-      scratchHead.y += 0.34 * char.heightScale;
+      scratchHead.y += 0.4 * char.heightScale;
       scratchProj.copy(scratchHead).project(camera);
       if (scratchProj.z > 1) continue;
       const sx = (scratchProj.x * 0.5 + 0.5) * innerWidth;
@@ -788,25 +829,14 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  function setupTabs(): void {
-    const tabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-btn'));
-    const tabPanes = Array.from(document.querySelectorAll<HTMLElement>('.tab-pane'));
-    for (const btn of tabBtns) {
-      btn.addEventListener('click', () => {
-        const target = btn.dataset.tab;
-        for (const b of tabBtns) {
-          const on = b.dataset.tab === target;
-          b.classList.toggle('active', on);
-          b.setAttribute('aria-selected', String(on));
-        }
-        for (const p of tabPanes) {
-          p.classList.toggle('active', p.dataset.pane === target);
-        }
-      });
-    }
-  }
-
   function syncAllUI(): void {
+    for (const s of slots) art.surfaces.apply(s.controller.root);
+    if (previewCamera.firstPerson && !activeChar().hasVRM) setFirstPerson(false);
+    if (playerDependentBehavior()) followCamera.checked = false;
+    syncOrbitControls();
+    element('actor-name').textContent = activeChar().displayName;
+    document.body.classList.toggle('no-actor', !activeChar().loaded);
+    element('portrait').replaceChildren(icon(activeSlot().tail ? 'actors' : 'paw'));
     renderRoster();
     updateModelControls();
     updatePreviewControls();
@@ -832,6 +862,7 @@ async function bootstrap(): Promise<void> {
 
   function renderRoster(): void {
     const container = element('character-roster');
+    element('restore-guide').hidden = !bundledModel || slots.some(s => s.tail);
     container.replaceChildren();
     slots.forEach((slot, idx) => {
       const btn = document.createElement('button');
@@ -847,7 +878,7 @@ async function bootstrap(): Promise<void> {
       btn.addEventListener('click', () => selectCharacterIndex(idx));
       container.append(btn);
     });
-    element<HTMLButtonElement>('clone-character').disabled = !activeChar().loaded || (!activeChar().sourceFile && !activeSlot().isDemo);
+    element<HTMLButtonElement>('clone-character').disabled = !activeChar().loaded || (!activeChar().sourceFile && !activeSlot().rig);
     element<HTMLButtonElement>('remove-character').disabled = slots.length <= 1;
   }
 
@@ -1007,7 +1038,11 @@ async function bootstrap(): Promise<void> {
     element('focus-character').addEventListener('click', focusCharacter);
     element('pause-simulation').addEventListener('click', () => {
       simulationPaused = !simulationPaused;
-      element('pause-simulation').textContent = simulationPaused ? '继续演示' : '暂停演示';
+      const btn = element('pause-simulation');
+      btn.replaceChildren(icon(simulationPaused ? 'play' : 'pause'));
+      btn.title = simulationPaused ? '继续演示' : '暂停演示';
+      btn.setAttribute('aria-label', btn.title);
+      btn.setAttribute('aria-pressed', String(simulationPaused));
     });
     followCamera.addEventListener('change', () => {
       if (playerDependentBehavior()) { followCamera.checked = false; toast('此行为用自由相机代表玩家，请使用 WASD 移动相机'); }
@@ -1103,13 +1138,11 @@ async function bootstrap(): Promise<void> {
         particles.emitHearts(targetChar.getHeadWorldPosition(scratchHead));
         const lines = ['嘿嘿~ 摸头好舒服！❤️', '耳朵都要被你撸平啦~ ✨', '再多摸两下嘛！', '好暖和，开心！'];
         theater.pushBubble(targetChar.id, lines[Math.floor(Math.random() * lines.length)], 2.2, false);
-        toast(`摸了摸 ${targetChar.displayName} 的头 ❤️`);
       } else {
         targetChar.triggerReaction('poke', 1.5);
         sound.playPoke();
         const lines = ['哇呀！别突然戳我啦！', '痒痒的！不许戳！', '干嘛戳我，找我玩吗？'];
         theater.pushBubble(targetChar.id, lines[Math.floor(Math.random() * lines.length)], 2.0, false);
-        toast(`戳了一下 ${targetChar.displayName}！`);
       }
       return;
     }
@@ -1156,7 +1189,7 @@ async function bootstrap(): Promise<void> {
     // 5. Click on ANY Map Element (bench, tree, planter, torii, neon sign, campfire, pillar, crystal...)
     const mapRoot = activeThemedMap()?.group ?? nature.group;
     if (mapRoot.visible) {
-      const mapHit = clickRaycaster.intersectObjects(mapRoot.children, true)[0];
+      const mapHit = clickRaycaster.intersectObjects(mapRoot.children, true).find(hit => hit.object instanceof THREE.Mesh);
       if (mapHit) {
         const movableId = mapHit.object.userData.movableId as string | undefined;
         const benchId = mapHit.object.userData.benchId as string | undefined;
@@ -1185,31 +1218,68 @@ async function bootstrap(): Promise<void> {
   function setupNonARSandboxInterface(): void {
     // Roster actions
     addVRMButton.addEventListener('click', () => addVrmInput.click());
-    addVrmInput.addEventListener('change', async () => {
+    element('restore-guide').addEventListener('click', () => {
+      if (bundledModel) void addActor(bundledModel);
+    });
+    element('welcome-import').addEventListener('click', () => vrmInput.click());
+    element('quick-import').addEventListener('click', () => {
+      if (renderer.xr.isPresenting) vrmInput.click();
+      else addVrmInput.click();
+    });
+    addVrmInput.addEventListener('change', () => {
       const file = addVrmInput.files?.[0];
-      if (!file) return;
+      if (file) void addActor(file);
+    });
+    const dropHint = element('drop-hint');
+    window.addEventListener('dragover', event => {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      if (!renderer.xr.isPresenting && loadingElement.hidden) dropHint.hidden = false;
+    });
+    window.addEventListener('dragleave', event => {
+      if (!event.relatedTarget) dropHint.hidden = true;
+    });
+    window.addEventListener('drop', event => {
+      event.preventDefault();
+      dropHint.hidden = true;
+      if (renderer.xr.isPresenting || !loadingElement.hidden) return;
+      const files = event.dataTransfer?.files;
+      if (!files || files.length !== 1 || !/\.(vrm|glb)$/i.test(files[0].name)) {
+        toast('请一次拖入一个 VRM 或含 VRM 信息的 GLB 文件', true);
+        return;
+      }
+      void addActor(files[0]);
+    });
+
+    async function addActor(file: File) {
+      const reuse = slots.length === 1 && !activeChar().loaded;
+      const slot = reuse ? activeSlot() : createSlot();
       loadingElement.hidden = false;
       loadingElement.querySelector('b')!.textContent = '正在导入新角色…';
       try {
-        const slot = createSlot(file.name.replace(/\.(vrm|glb)$/i, ''));
-        await slot.controller.loadFile(file);
+        const bundled = file === bundledModel;
+        await slot.controller.loadFile(file, bundled ? 'guide' : 'local');
+        if (bundled) slot.tail = slot.controller.getVisualRoot()?.getObjectByName('tail');
         const angle = (slots.length - 1) * 1.15;
-        slot.controller.place(new THREE.Vector3(Math.cos(angle) * 1.6, 0, Math.sin(angle) * 1.6));
+        slot.controller.place(reuse ? new THREE.Vector3() :
+          new THREE.Vector3(Math.cos(angle) * 1.6, 0, Math.sin(angle) * 1.6));
+        placeButton.disabled = jumpButton.disabled = false;
+        setFirstPerson(false);
         activeSlotIndex = slots.length - 1;
         maybeAutoAssignPersonality(slot);
         syncAllUI();
+        focusCharacter();
         const pid = theater.getPersonality(slot.controller.id);
         const pLabel = pid !== 'none' ? ` · 自动分配性格：${theater.getSpec(pid).label.split(' ')[0]}` : '';
         toast(`已新增角色：${slot.controller.displayName}${pLabel}`);
       } catch (err) {
-        const failed = slots.pop();
-        failed?.controller.dispose();
+        if (!reuse) slots.pop()?.controller.dispose();
         toast(err instanceof Error ? err.message : '导入新角色失败', true);
       } finally {
         loadingElement.hidden = true;
         addVrmInput.value = '';
       }
-    });
+    }
 
     element('clone-character').addEventListener('click', async () => {
       const src = activeSlot();
@@ -1219,12 +1289,14 @@ async function bootstrap(): Promise<void> {
       try {
         const clone = createSlot(`${src.controller.displayName} #${slots.length + 1}`);
         if (src.controller.sourceFile) {
-          await clone.controller.loadFile(src.controller.sourceFile);
+          const bundled = src.controller.sourceFile === bundledModel;
+          await clone.controller.loadFile(src.controller.sourceFile, bundled ? 'guide' : 'local');
+          if (bundled) clone.tail = clone.controller.getVisualRoot()?.getObjectByName('tail');
           clone.controller.displayName = `${src.controller.displayName} #${slots.length}`;
-        } else if (src.isDemo && devRigFactory) {
-          clone.controller.useDemoCharacter(devRigFactory);
-          clone.isDemo = true;
-          clone.controller.displayName = `关节测试 ${slots.length}`;
+        } else if (src.rig) {
+          clone.rig = src.rig;
+          clone.controller.useDemoCharacter(src.rig);
+          clone.controller.displayName = `${src.controller.displayName.split(' #')[0]} #${slots.length}`;
         } else {
           throw new Error('当前角色无法克隆');
         }
@@ -1235,9 +1307,11 @@ async function bootstrap(): Promise<void> {
           ? new THREE.Vector3(src.controller.position.x + Math.cos(angle) * dist, 0, src.controller.position.z + Math.sin(angle) * dist)
           : new THREE.Vector3(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
         clone.controller.place(spawn);
+        setFirstPerson(false);
         activeSlotIndex = slots.length - 1;
         maybeAutoAssignPersonality(clone);
         syncAllUI();
+        focusCharacter();
         toast(`已克隆角色：${clone.controller.displayName}`);
       } catch (err) {
         const failed = slots.pop();
@@ -1251,6 +1325,7 @@ async function bootstrap(): Promise<void> {
     element('remove-character').addEventListener('click', () => {
       if (slots.length <= 1) return;
       finishInteraction();
+      setFirstPerson(false);
       const [removed] = slots.splice(activeSlotIndex, 1);
       attachments.clearCharacter(removed.controller.id);
       theater.removeCharacter(removed.controller.id);
@@ -1336,6 +1411,7 @@ async function bootstrap(): Promise<void> {
         const c = activeChar();
         if (!c.loaded) { toast('请先载入角色', true); return; }
         const on = attachments.toggleProp(c, prop.id);
+        if (on) art.surfaces.apply(c.root);
         if (on) propAdjustTarget.value = prop.id;
         syncPropButtons();
         syncPropOffsetUI();
@@ -1382,6 +1458,7 @@ async function bootstrap(): Promise<void> {
       if (!file || !activeChar().loaded) return;
       try {
         await attachments.attachCustomGLB(activeChar(), file, customPropBone.value as VRMHumanBoneName);
+        art.surfaces.apply(activeChar().root);
         element('custom-prop-status').textContent = `已挂载：${file.name}`;
         toast(`已挂载 ${file.name}`);
       } catch (err) {
@@ -1418,6 +1495,7 @@ async function bootstrap(): Promise<void> {
         element<HTMLOutputElement>(outId).value = `${deg}°`;
         activeSlot().pose.setJointAxis(poseJointSelect.value as PoseJointName, axis, THREE.MathUtils.degToRad(deg));
         posePresetSelect.value = 'none';
+        hud.syncPose('none');
       });
     };
     bindPoseSlider(poseX, 0, 'pose-x-val');
@@ -1475,6 +1553,7 @@ async function bootstrap(): Promise<void> {
       loadingElement.querySelector('b')!.textContent = '正在载入自定义地图…';
       try {
         const count = await atmosphere.loadCustomMap(file);
+        art.surfaces.apply(atmosphere.customMapGroup);
         syncMapVisibility();
         element<HTMLButtonElement>('clear-custom-map').disabled = false;
         element('custom-map-status').textContent = `自定义地图：${file.name} (${count} 碰撞面)`;
@@ -1535,6 +1614,7 @@ async function bootstrap(): Promise<void> {
         ? xrEnvironment.cursor.position.clone()
         : activeChar().position.clone().add(new THREE.Vector3(Math.sin(activeChar().root.rotation.y) * 2.2, 0, Math.cos(activeChar().root.rotation.y) * 2.2));
       const item = builder.spawn(builderKindSelect.value as BuilderPieceKind, pos, activeChar().root.rotation.y);
+      art.surfaces.apply(item.group);
       markCollidersDirty();
       sound.playBuildPlace();
       toast(`已放置摆件 ${item.id}（寻路自动绕障已更新）`);
@@ -1578,7 +1658,8 @@ async function bootstrap(): Promise<void> {
     const audioToggleBtn = element<HTMLButtonElement>('audio-toggle');
     audioToggleBtn.addEventListener('click', () => {
       sound.setEnabled(!sound.enabled);
-      audioToggleBtn.textContent = sound.enabled ? '音效开' : '音效关';
+      audioToggleBtn.replaceChildren(icon(sound.enabled ? 'audio' : 'silent'));
+      audioToggleBtn.title = sound.enabled ? '关闭音效' : '开启音效';
       audioToggleBtn.setAttribute('aria-pressed', String(sound.enabled));
     });
     const soundVolInput = element<HTMLInputElement>('sound-volume');
@@ -1711,6 +1792,7 @@ async function bootstrap(): Promise<void> {
     element('game-start').addEventListener('click', () => {
       const id = miniSelect.value as Exclude<MiniGameId, 'none'>;
       const ok = minigames.start(id, getMiniGameContext(), miniGameCallbacks);
+      art.surfaces.apply(minigames.propsGroup);
       if (!ok) toast('请先载入至少 1 个角色', true);
     });
     element('game-stop').addEventListener('click', () => {
@@ -1723,18 +1805,28 @@ async function bootstrap(): Promise<void> {
       const next = force ?? !studio.photoMode;
       studio.setPhotoMode(next);
       element('photo-exit-bar').hidden = !next;
-      if (next) toast('已进入纯净拍照模式：角色们看到镜头会做出专属反应！');
+      if (next) hud.close();
     };
     element('photo-toggle').addEventListener('click', () => togglePhotoMode());
     element('enter-photo-mode').addEventListener('click', () => togglePhotoMode(true));
     element('quick-exit-photo').addEventListener('click', () => togglePhotoMode(false));
 
     const snapPng = (transparent: boolean) => {
-      const hidden: THREE.Object3D[] = [nature.group, atmosphere.studioGroup, atmosphere.customMapGroup, builder.root, balls.root, wind.fanGroup, pathLine, selectionRing, gizmo.getHelper()];
+      const hidden: THREE.Object3D[] = [nature.group, atmosphere.studioGroup, atmosphere.customMapGroup,
+        builder.root, balls.root, wind.fanGroup, minigames.propsGroup, particles.root, laser.dot, laser.ring];
       for (const tm of themedMaps.values()) hidden.push(tm.group);
       if (atmosphere.skyDome) hidden.push(atmosphere.skyDome);
-      studio.capturePNG(renderer, scene, camera, transparent, hidden);
-      toast(transparent ? '已保存透明背景 PNG 立绘！' : '已保存高清 PNG 照片！');
+      const guides: THREE.Object3D[] = [pathLine, selectionRing, gizmo.getHelper(), xrEnvironment.cursorObject, xrEnvironment.anchorMarker];
+      for (const { controller } of slots) {
+        if (controller.collisionGuide) guides.push(controller.collisionGuide);
+      }
+      try {
+        studio.capturePNG(renderer, scene, camera, transparent, hidden, guides,
+          () => art.render(scene, camera, activeChar().getHeadWorldPosition(scratchHead)));
+        toast(transparent ? '透明立绘已导出' : 'PNG 照片已导出');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : '照片导出失败', true);
+      }
     };
     element('export-png').addEventListener('click', () => snapPng(false));
     element('quick-snap-png').addEventListener('click', () => snapPng(false));
@@ -1745,19 +1837,39 @@ async function bootstrap(): Promise<void> {
     recordBtn.addEventListener('click', () => {
       try {
         const started = studio.toggleRecording(canvas, saved => {
-          recordBtn.textContent = '录制 WebM 短视频';
+          recordBtn.disabled = false;
+          recordBtn.textContent = '录制短视频';
           recordBtn.classList.remove('active-toggle');
-          if (saved) toast('WebM 视频已导出保存！');
+          toast(saved ? '视频已导出' : '没有可保存的视频，请重试', !saved);
         });
         if (started) {
           recordBtn.textContent = '■ 停止录制并导出';
           recordBtn.classList.add('active-toggle');
-          toast('开始录制 WebM 短视频…');
+          toast('开始录制短视频…');
+        } else {
+          recordBtn.disabled = true;
+          recordBtn.textContent = '正在导出…';
         }
       } catch (err) {
         toast(err instanceof Error ? err.message : '录屏启动失败', true);
       }
     });
+
+    const mode = element<HTMLSelectElement>('render-mode');
+    mode.addEventListener('change', () => {
+      art.setMode(mode.value as 'illustrated' | 'light' | 'original');
+      element('render-finish').hidden = mode.value !== 'illustrated';
+    });
+    const finishControls = ['ink', 'glow', 'aperture'].map(id => element<HTMLInputElement>(id));
+    function syncFinish() {
+      const values = finishControls.map(input => {
+        element(input.id + '-value').textContent = input.value + '%';
+        return input.valueAsNumber / 100;
+      });
+      art.setFinish(values[0], values[1], values[2]);
+    }
+    finishControls.forEach(input => input.addEventListener('input', syncFinish));
+    syncFinish();
 
     const fovSlider = element<HTMLInputElement>('camera-fov');
     fovSlider.addEventListener('input', () => {
@@ -1898,6 +2010,7 @@ async function bootstrap(): Promise<void> {
     const poseJointSelect = element<HTMLSelectElement>('pose-joint');
     const poseUpperOnly = element<HTMLInputElement>('pose-upper-only');
     posePresetSelect.value = p.state.preset;
+    hud.syncPose(p.state.preset);
     poseUpperOnly.checked = p.state.upperBodyOnly;
     const joint = (poseJointSelect.value || 'head') as PoseJointName;
     const [rx, ry, rz] = p.state.joints[joint] ?? [0, 0, 0];
@@ -1982,6 +2095,9 @@ async function bootstrap(): Promise<void> {
   }
 
   function syncOrbitControls(): void {
+    const follow = element<HTMLButtonElement>('quick-follow');
+    follow.setAttribute('aria-pressed', String(followCamera.checked && !previewCamera.firstPerson));
+    follow.disabled = previewCamera.firstPerson || studio.cinematicMode !== 'off';
     orbit.enabled = followCamera.checked && !previewCamera.firstPerson && !renderer.xr.isPresenting && !gizmo.dragging && studio.cinematicMode === 'off';
     if (!orbit.enabled && !previewCamera.firstPerson) {
       camera.rotation.reorder('YXZ');
@@ -2023,7 +2139,8 @@ async function bootstrap(): Promise<void> {
       return;
     }
     const target = c.position.clone().add(new THREE.Vector3(0, c.effectiveHeight * 0.55, 0));
-    camera.position.copy(target).add(new THREE.Vector3(3.2 * c.heightScale, 1.25 * c.heightScale, 3.2 * c.heightScale));
+    const distance = c.heightScale * (slots.length > 1 ? 4.6 : portraitDistance());
+    camera.position.copy(target).add(new THREE.Vector3(Math.sin(c.root.rotation.y) * distance, 0.28 * c.heightScale, Math.cos(c.root.rotation.y) * distance));
     orbit.target.copy(target);
     camera.lookAt(target); camera.rotation.order = 'YXZ'; yaw = camera.rotation.y; pitch = camera.rotation.x;
     previewCamera.rebaseFollow(c.position);
@@ -2055,13 +2172,17 @@ async function bootstrap(): Promise<void> {
       : c.loaded && c.hasVRM ? '该角色没有表情键' : '请先载入 VRM 角色';
     if (!preview) return;
 
+    const labels: Record<string, string> = {
+      happy: '微笑', angry: '生气', sad: '难过', relaxed: '放松', surprised: '惊讶',
+      blink: '眨眼', blinkLeft: '眨左眼', blinkRight: '眨右眼', aa: '张嘴',
+    };
     for (const { name, preset } of preview.keys) {
       const row = document.createElement('label');
       row.className = 'expression-key';
       const heading = document.createElement('span');
       heading.className = 'expression-key-heading';
       const title = document.createElement('span');
-      title.textContent = name;
+      title.textContent = labels[name] ? `${labels[name]} · ${name}` : name;
       const kind = document.createElement('small');
       kind.textContent = preset ? '官方' : '自定义';
       const percentage = document.createElement('span');
@@ -2084,20 +2205,11 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  function setExpressionPanelOpen(open: boolean): void {
-    expressionPanel.hidden = !open;
-    expressionToggle.setAttribute('aria-expanded', String(open));
-    if (open) {
-      debugPanel.hidden = true;
-      debugToggle.setAttribute('aria-expanded', 'false');
-    }
-  }
-
   function updateMaterialStatus(): void {
     const c = activeChar();
     element('material-status').textContent = c.hasVRM
       ? (c.shadeCompatibility ? '兼容修复已开启' : '使用原始材质') + ' · ' + c.repairedMaterialCount + ' 个缺失阴影贴图材质'
-      : c.loaded ? '开发测试角色材质' : '尚未载入角色';
+      : c.loaded ? '内置角色使用程序化材质' : '尚未载入角色';
   }
 
   function updateDebugInspector(): void {
@@ -2272,16 +2384,18 @@ async function bootstrap(): Promise<void> {
         const s = activeSlot();
         attachments.clearCharacter(s.controller.id);
         await s.controller.loadFile(file);
-        s.isDemo = false;
+        s.rig = undefined;
+        s.tail = undefined;
         tour = false; stationRunning = false;
         placeButton.disabled = false;
         jumpButton.disabled = false;
-        const spawn = xrEnvironment.cursor.valid ? await xrEnvironment.lockAnchorAtCursor() : new THREE.Vector3(0, 0, 0);
+        const spawn = renderer.xr.isPresenting && xrEnvironment.cursor.valid ? await xrEnvironment.lockAnchorAtCursor() : new THREE.Vector3(0, 0, 0);
         s.controller.place(spawn ?? new THREE.Vector3(0, 0, 0));
         maybeAutoAssignPersonality(s);
         statusCopy.textContent = `已载入角色 ${file.name}`;
         displayedExpressions = undefined;
         syncAllUI();
+        focusCharacter();
         toast(`已载入 ${file.name}`);
       } catch (error) {
         toast(error instanceof Error ? error.message : 'VRM 载入失败', true);
@@ -2340,7 +2454,6 @@ async function bootstrap(): Promise<void> {
       activeChar().jump();
     });
 
-    expressionToggle.addEventListener('click', () => setExpressionPanelOpen(expressionPanel.hidden));
     expressionSpeech.addEventListener('change', () => {
       const preview = activeChar().expressions;
       if (preview) preview.speaking = expressionSpeech.checked;
@@ -2348,11 +2461,6 @@ async function bootstrap(): Promise<void> {
     expressionReset.addEventListener('click', () => {
       activeChar().expressions?.reset();
       updateExpressionPanel(true);
-    });
-    debugToggle.addEventListener('click', () => {
-      debugPanel.hidden = !debugPanel.hidden;
-      debugToggle.setAttribute('aria-expanded', String(!debugPanel.hidden));
-      if (!debugPanel.hidden) setExpressionPanelOpen(false);
     });
     radiusInput.addEventListener('input', updateCapsuleFromPanel);
     heightInput.addEventListener('input', updateCapsuleFromPanel);
@@ -2414,6 +2522,7 @@ async function bootstrap(): Promise<void> {
       tour = false; stationRunning = false;
       activeChar().setMode('manual', null);
       finishInteraction(); gizmo.detach(); gizmo.enabled = false;
+      hud.close();
       document.body.classList.add('in-ar');
       syncMapVisibility();
       builder.root.visible = false;
@@ -2427,7 +2536,7 @@ async function bootstrap(): Promise<void> {
       scene.background = null;
       scene.fog = null;
       runtimeLabel.textContent = 'Android WebXR AR';
-      startARButton.textContent = '退出 AR';
+      startARButton.querySelector('span')!.textContent = '退出 AR';
       arBadge.textContent = 'AR 会话运行中';
       arBadge.className = 'badge';
       depthBadge.textContent = '等待深度数据';
@@ -2458,8 +2567,8 @@ async function bootstrap(): Promise<void> {
     slots.forEach(s => { if (s.controller.loaded) s.controller.root.visible = true; });
     activeChar().place(new THREE.Vector3(0, 0, 0));
     queueMicrotask(() => { updateGizmo(); syncOrbitControls(); });
-    runtimeLabel.textContent = '桌面调试场景';
-    startARButton.textContent = '启动 AR';
+    runtimeLabel.textContent = '本地场景';
+    startARButton.querySelector('span')!.textContent = '启动 AR';
     arBadge.textContent = isARSupported ? 'WebXR AR 可用' : '使用调试场景';
     depthBadge.textContent = '调试碰撞场景';
     depthBadge.className = 'badge muted';
@@ -2474,9 +2583,9 @@ async function bootstrap(): Promise<void> {
       activeChar().joystick.set(0, 0);
       joystickKnob.style.transform = 'translate(0, 0)';
     };
-    const maxDistance = 38;
     const update = (event: PointerEvent) => {
       const box = joystickElement.getBoundingClientRect();
+      const maxDistance = Math.min(38, box.width * 0.3);
       let dx = event.clientX - (box.left + box.width / 2);
       let dy = event.clientY - (box.top + box.height / 2);
       const length = Math.hypot(dx, dy);
@@ -2514,19 +2623,15 @@ async function bootstrap(): Promise<void> {
         event.preventDefault();
         return;
       }
-      if (event.code === 'Escape' && !expressionPanel.hidden) {
-        setExpressionPanelOpen(false);
-        expressionToggle.focus();
+      if (event.code === 'Escape' && hud.escape()) {
         event.preventDefault();
         return;
       }
       if (gizmo.dragging) { if (event.code.startsWith('Arrow')) event.preventDefault(); return; }
       if ((event.target as HTMLElement)?.matches('input, select, button, textarea')) return;
 
-      if (event.code === 'KeyH' && !renderer.xr.isPresenting) {
-        const next = !studio.photoMode;
-        studio.setPhotoMode(next);
-        element('photo-exit-bar').hidden = !next;
+      if (event.code === 'KeyH' && !renderer.xr.isPresenting && !event.repeat) {
+        element('photo-toggle').click();
         event.preventDefault();
         return;
       }
@@ -2637,7 +2742,15 @@ async function bootstrap(): Promise<void> {
   }
 
   function updateRuntimeStats(delta: number): void {
+    fpsAccumulator += delta;
+    frameCounter++;
+    statsRefresh -= delta;
+    if (statsRefresh > 0) return;
+    statsRefresh = 0.1;
     const c = activeChar();
+    const actorState = simulationPaused ? '已暂停' : c.sitting ? '长椅小憩' : c.previewing ? '动画预览'
+      : (BEHAVIORS.find(b => b.id === c.mode)?.label ?? c.activity);
+    if (element('actor-state').textContent !== actorState) element('actor-state').textContent = actorState;
     element('character-position').textContent = c.loaded
       ? `${c.displayName} · X ${c.position.x.toFixed(2)} · Y ${c.position.y.toFixed(2)} · Z ${c.position.z.toFixed(2)} m${gizmo.dragging ? ' · 拖动中' : ''}`
       : '尚未载入角色';
@@ -2660,8 +2773,6 @@ async function bootstrap(): Promise<void> {
       depthBadge.textContent = `角色 ${slots.filter(s => s.controller.loaded).length} · 摆件 ${builder.items.length}`;
       depthBadge.className = 'badge muted';
     }
-    fpsAccumulator += delta;
-    frameCounter += 1;
     if (fpsAccumulator >= 0.5) {
       fpsLabel.textContent = `${Math.round(frameCounter / fpsAccumulator)} FPS`;
       fpsAccumulator = 0;

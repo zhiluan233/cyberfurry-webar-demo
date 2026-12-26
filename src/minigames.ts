@@ -113,7 +113,7 @@ const scratchToChar = new THREE.Vector3();
 export class MiniGameManager {
   active: MiniGameId = 'none';
   statusText = '未开启小游戏';
-  private readonly propsGroup = new THREE.Group();
+  readonly propsGroup = new THREE.Group();
 
   // Shared game timers & scores
   private elapsed = 0;

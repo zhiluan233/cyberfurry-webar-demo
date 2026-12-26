@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BenchSpot, MovableItem, SurfaceType } from './nature-scene';
+import { createParkFoliage } from './park-scenery';
 
 export type MapId = 'park' | 'sakura-shrine' | 'cyber-rooftop' | 'forest-campsite' | 'hero-sanctuary';
 
@@ -44,7 +45,61 @@ function makeCanvasTex(draw: (ctx: CanvasRenderingContext2D, size: number) => vo
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
   return tex;
+}
+
+// Keep the two outdoor maps on one leaf atlas. Each tree still owns its geometry.
+let foliage: ReturnType<typeof createParkFoliage> | undefined;
+function treeFoliage() {
+  return foliage ??= createParkFoliage(seeded(614));
+}
+
+function grain(ctx: CanvasRenderingContext2D, size: number, length = 3) {
+  const random = seeded(215);
+  for (let i = 0; i < 3200; i++) {
+    ctx.fillStyle = i % 2 ? '#ffffdb27' : '#42345124';
+    ctx.fillRect(random() * size, random() * size, length * random(), 0.5 + random() * 2);
+  }
+}
+
+function flagstones(xRepeat: number, yRepeat: number) {
+  const map = makeCanvasTex((ctx, size) => {
+    const random = seeded(815);
+    ctx.fillStyle = '#666a7b';
+    ctx.fillRect(0, 0, size, size);
+    for (let row = 0; row < 4; row++) {
+      for (let col = -1; col < 4; col++) {
+        const x = col * 64 + (row % 2) * 32;
+        const y = row * 64;
+        ctx.fillStyle = ['#a6aeb1', '#abb3b4', '#a9b1b5', '#b7bab5'][Math.floor(random() * 4)];
+        ctx.fillRect(x + 1, y + 1, 63, 63);
+        ctx.fillStyle = '#ffefc973';
+        ctx.fillRect(x + 2, y + 1, 61, 1.5);
+        ctx.fillRect(x + 1, y + 1, 1, 60);
+      }
+    }
+    grain(ctx, size, 6);
+  }, xRepeat, yRepeat);
+  return new THREE.MeshStandardMaterial({ map, color: map ? 0xffffff : 0xaeb9b6, bumpMap: map, bumpScale: 0.028, roughness: 0.86 });
+}
+
+function shrineRoof(width: number, height: number, depth: number, material: THREE.Material) {
+  // A hipped roof with flared eaves. Keep the bottom and fascia in the same mesh.
+  const geo = new THREE.BoxGeometry(2, 1, 2, width < 1 ? 6 : 20, 8, width < 1 ? 3 : 8);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const t = pos.getY(i) + 0.5;
+    const taper = Math.max(0, (t - 0.125) / 0.875);
+    const slope = 0.83 * taper * taper + 0.17 * t + 0.23 * Math.abs(x) ** 3 * (1 - t);
+    pos.setXYZ(i, x * width * (1 - taper * 0.51) / 2, height * slope, z * depth * (1 - taper * 0.95) / 2);
+  }
+  geo.computeVertexNormals();
+  const roof = new THREE.Mesh(geo, material);
+  roof.castShadow = true;
+  return roof;
 }
 
 function makeNeonSign(title: string, subtitle: string, bg: string, accent: string): THREE.CanvasTexture | null {
@@ -142,31 +197,51 @@ function buildSakuraShrine(): ThemedMapResult {
   const { registerMovable, addBox, addBench } = makeHelper(group, colliders, movables, benches, 'shrine');
 
   const gravelTex = makeCanvasTex((ctx, s) => {
-    ctx.fillStyle = '#ddd7cb';
-    ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = 'rgba(170,162,148,0.45)';
-    ctx.lineWidth = 3;
-    for (let y = 8; y < s; y += 16) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
+    ctx.fillStyle = '#c7bcbb'; ctx.fillRect(0, 0, s, s);
+    grain(ctx, s);
+    const random = seeded(920);
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = i % 2 ? '#f69eba' : '#ffced6';
+      ctx.beginPath(); ctx.ellipse(s * random(), s * random(), 4, 2, random() * Math.PI, 0, 2 * Math.PI); ctx.fill();
     }
-  }, 44, 44);
-  const stoneTex = makeCanvasTex((ctx, s) => {
-    ctx.fillStyle = '#b9c0bc';
-    ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = 'rgba(85,95,92,0.4)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, s / 2 - 8, s - 8);
-    ctx.strokeRect(s / 2 + 4, 4, s / 2 - 8, s - 8);
-  }, 4, 14);
+  }, 36, 36);
+  const lattice = makeCanvasTex((ctx, s) => {
+    ctx.fillStyle = '#472538'; ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 6; i++) {
+      const x = i * 84 + 4;
+      ctx.fillStyle = '#af3c29'; ctx.fillRect(x, 0, 10, s);
+      ctx.fillStyle = '#ebaf57'; ctx.fillRect(x, 410, 10, 18);
+      const door = i === 2 || i === 3;
+      ctx.fillStyle = door ? '#94291b' : '#f8c980';
+      ctx.fillRect(x + 14, 78, 66, door ? 396 : 285);
+      ctx.fillStyle = '#693327';
+      for (let y = 118; y < 372; y += 42) ctx.fillRect(x + 14, y, 66, 6);
+      for (let j = 1; j < 4; j++) ctx.fillRect(x + 13 + j * 16, 78, 3, 285);
+      ctx.fillStyle = '#ffd270'; ctx.fillRect(x + 10, 58, 72, 6);
+    }
+    grain(ctx, s, 36);
+  }, 1, 1, 512);
+  const tile = makeCanvasTex((ctx, s) => {
+    ctx.fillStyle = '#273048'; ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = '#45556b';
+    for (let x = 0; x < s; x += 8) ctx.fillRect(x, 5, 3, 213);
+    ctx.fillStyle = '#a3342b'; ctx.fillRect(0, 224, s, 32);
+    ctx.fillStyle = '#edb357'; ctx.fillRect(0, 219, s, 5); ctx.fillRect(0, 0, s, 4);
+  });
+  const paper = makeCanvasTex((ctx, s) => {
+    ctx.fillStyle = '#302537'; ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = '#ffdc8d';
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) ctx.fillRect(8 + i * 16, 6 + j * 18, 14, 16);
+  }, 1, 1, 64);
 
   const groundMat = new THREE.MeshStandardMaterial(gravelTex ? { map: gravelTex, roughness: 0.94 } : { color: 0xddd7cb, roughness: 0.94 });
-  const stoneMat = new THREE.MeshStandardMaterial(stoneTex ? { map: stoneTex, roughness: 0.86 } : { color: 0xb9c0bc, roughness: 0.86 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8a8c9f, roughness: 0.86 });
   const vermilion = new THREE.MeshStandardMaterial({ color: 0xc93b2b, roughness: 0.58 });
   const darkWood = new THREE.MeshStandardMaterial({ color: 0x5c3e2b, roughness: 0.84 });
   const warmWood = new THREE.MeshStandardMaterial({ color: 0xa4744c, roughness: 0.8 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2b363e, roughness: 0.72 });
-  const lanternGlow = new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffb84d, emissiveIntensity: 1.5, roughness: 0.3 });
-  const sakuraMats = [0xf9b7cb, 0xf498b8, 0xfdd2e0].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.82 }));
+  const roofMat = new THREE.MeshStandardMaterial({ map: tile, roughness: 0.72 });
+  const lanternGlow = new THREE.MeshStandardMaterial({ map: paper, emissiveMap: paper, emissive: 0xffd691, emissiveIntensity: 1.2 });
+  const facade = new THREE.MeshStandardMaterial({ map: lattice, emissiveMap: lattice, emissive: 0xffc881, emissiveIntensity: 0.35 });
 
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), groundMat);
   ground.rotation.x = -Math.PI / 2;
@@ -176,7 +251,7 @@ function buildSakuraShrine(): ThemedMapResult {
   group.add(ground);
 
   // Flagstone approach path
-  const stonePath = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 26), stoneMat);
+  const stonePath = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 26), flagstones(1.5, 10));
   stonePath.rotation.x = -Math.PI / 2;
   stonePath.position.set(0, 0.012, 1);
   stonePath.receiveShadow = true;
@@ -207,13 +282,10 @@ function buildSakuraShrine(): ThemedMapResult {
     addBox(group, 0, h / 2, -5.6 - i * 0.52, 3.4, h, 0.52, stoneMat, true);
   }
   addBox(group, 0, 0.4, -10.5, 9.6, 0.8, 6.2, warmWood, true);
-  addBox(group, 0, 2.5, -12.1, 7.4, 3.4, 2.8, darkWood, true);
-  const shrineRoof = new THREE.Mesh(new THREE.ConeGeometry(6.8, 2.2, 4), roofMat);
-  shrineRoof.position.set(0, 5.2, -11.4);
-  shrineRoof.rotation.y = Math.PI / 4;
-  shrineRoof.scale.set(1.25, 1, 0.78);
-  shrineRoof.castShadow = true;
-  group.add(shrineRoof);
+  addBox(group, 0, 2.5, -12.1, 7.4, 3.4, 2.8, facade, true);
+  const pavilion = shrineRoof(10.2, 1.68, 5.7, roofMat);
+  pavilion.position.set(0, 4.0, -11.8);
+  group.add(pavilion);
   // Offering box (Saisen-bako)
   const offerBox = new THREE.Group();
   offerBox.position.set(0, 0.8, -8.8);
@@ -242,8 +314,8 @@ function buildSakuraShrine(): ThemedMapResult {
       l.position.set(sx, 0, sz);
       addBox(l, 0, 0.6, 0, 0.42, 1.2, 0.42, stoneMat, true);
       addBox(l, 0, 1.42, 0, 0.34, 0.42, 0.34, lanternGlow, false);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.32, 4), stoneMat);
-      cap.position.y = 1.78; cap.rotation.y = Math.PI / 4;
+      const cap = shrineRoof(0.68, 0.29, 0.68, roofMat);
+      cap.position.y = 1.62;
       l.add(cap);
       group.add(l);
       registerMovable(l, '石灯笼');
@@ -269,20 +341,17 @@ function buildSakuraShrine(): ThemedMapResult {
     trunk.userData.isEnvironmentCollider = true;
     colliders.push(trunk);
     tg.add(trunk);
-    const c1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55 * sc, 1), sakuraMats[idx % 3]);
-    c1.position.set(0, 3.1 * sc, 0); c1.scale.y = 0.76; c1.castShadow = true;
-    const c2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1 * sc, 1), sakuraMats[(idx + 1) % 3]);
-    c2.position.set(0.85 * sc, 2.75 * sc, 0.45 * sc); c2.scale.y = 0.75; c2.castShadow = true;
-    const c3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95 * sc, 1), sakuraMats[(idx + 2) % 3]);
-    c3.position.set(-0.75 * sc, 3.35 * sc, -0.4 * sc); c3.scale.y = 0.72; c3.castShadow = true;
-    tg.add(c1, c2, c3);
+    const crown = treeFoliage().canopy(3, true, 2.6 * sc, sc, idx * 2.4);
+    crown.position.y = 2.55 * sc;
+    crown.scale.set(1.18 * sc, 0.84 * sc, sc);
+    tg.add(crown);
     group.add(tg);
     registerMovable(tg, `樱花树 ${idx + 1}`);
   });
 
   // Falling Sakura Petals (InstancedMesh - 1 draw call!)
   const petalCount = 110;
-  const petalGeo = new THREE.PlaneGeometry(0.11, 0.08);
+  const petalGeo = new THREE.CircleGeometry(0.05, 8).scale(1, 0.61, 1);
   const petalMat = new THREE.MeshBasicMaterial({ color: 0xffc6d9, side: THREE.DoubleSide, transparent: true, opacity: 0.88 });
   const petals = new THREE.InstancedMesh(petalGeo, petalMat, petalCount);
   const rand = seeded(88421);
@@ -342,17 +411,19 @@ function buildCyberRooftop(): ThemedMapResult {
   const { registerMovable, addBox, addBench } = makeHelper(group, colliders, movables, benches, 'cyber');
 
   const deckTex = makeCanvasTex((ctx, s) => {
-    ctx.fillStyle = '#1b2430';
+    ctx.fillStyle = '#1c2239';
     ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = 'rgba(84, 224, 212, 0.18)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i <= s; i += 64) {
-      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, s); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(s, i); ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const x = i % 2 * 128, y = Math.floor(i / 2) * 128;
+      ctx.fillStyle = '#2d3653'; ctx.fillRect(x + 1, y + 1, 125, 125);
+      ctx.strokeStyle = '#476480'; ctx.strokeRect(x + 6, y + 6, 115, 115);
+      ctx.fillStyle = '#192135';
+      for (const dx of [10, 114]) for (const dy of [10, 114]) ctx.fillRect(x + dx, y + dy, 4, 4);
     }
-  }, 12, 12);
+    grain(ctx, s, 5);
+  }, 14, 14);
 
-  const deckMat = new THREE.MeshStandardMaterial(deckTex ? { map: deckTex, roughness: 0.34, metalness: 0.45 } : { color: 0x1b2430, roughness: 0.34, metalness: 0.45 });
+  const deckMat = new THREE.MeshStandardMaterial({ map: deckTex, bumpMap: deckTex, bumpScale: 0.012, roughness: 0.29, metalness: 0.33 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x2d3c4d, roughness: 0.48, metalness: 0.55 });
   const cyanNeon = new THREE.MeshStandardMaterial({ color: 0x73fff0, emissive: 0x2bf5df, emissiveIntensity: 2.2, roughness: 0.2 });
   const pinkNeon = new THREE.MeshStandardMaterial({ color: 0xff8ad4, emissive: 0xff3da8, emissiveIntensity: 2.2, roughness: 0.2 });
@@ -421,10 +492,18 @@ function buildCyberRooftop(): ThemedMapResult {
   const propSpots: Array<[number, number, string]> = [
     [-4.2, 4.4, '天台空调箱'], [3.8, -2.6, '金属机柜'], [-8.5, -1.8, '赛博货箱'], [4.2, 6.8, '电源箱'],
   ];
+  const vent = makeCanvasTex((ctx, s) => {
+    ctx.fillStyle = '#344260'; ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = '#141e39';
+    for (let y = 48; y <= 190; y += 14) ctx.fillRect(24, y, 208, 9);
+    ctx.fillStyle = '#528cb1'; ctx.fillRect(26, 212, 92, 7);
+    ctx.fillStyle = '#87fffa'; ctx.fillRect(206, 211, 18, 10);
+  });
+  const cabinet = new THREE.MeshStandardMaterial({ map: vent, emissiveMap: vent, emissive: 0x8ab9ee, roughness: 0.46 });
   for (const [x, z, label] of propSpots) {
     const cg = new THREE.Group();
     cg.position.set(x, 0, z);
-    addBox(cg, 0, 0.55, 0, 1.3, 1.1, 1.1, steelMat, true);
+    addBox(cg, 0, 0.55, 0, 1.3, 1.1, 1.1, cabinet, true);
     addBox(cg, 0, 1.12, 0, 1.24, 0.05, 1.04, cyanNeon, false);
     group.add(cg);
     registerMovable(cg, label);
@@ -436,12 +515,36 @@ function buildCyberRooftop(): ThemedMapResult {
 
   // Distant Skyline Towers (pure visual frame outside perimeter)
   const rand = seeded(2077);
+  const facades = ['#7ed6fd', '#fe9cc1', '#959fee'].map((accent, i) => {
+    const light = seeded(407 + i);
+    const map = makeCanvasTex((ctx, size) => {
+      const wash = ctx.createLinearGradient(0, 0, size, 0);
+      wash.addColorStop(0, '#263860'); wash.addColorStop(0.72, '#12182f'); wash.addColorStop(1, '#483261');
+      ctx.fillStyle = wash; ctx.fillRect(0, 0, size, size);
+      for (let y = 1; y < size; y += 8) {
+        const occupied = light() > 0.42;
+        ctx.fillStyle = '#0e1935'; ctx.fillRect(10, y, size - 20, 6);
+        for (let x = 12; x < 242; x += 22) {
+          if (light() > (occupied ? 0.56 : 0.11)) continue;
+          ctx.globalAlpha = 0.23 + light() * 0.68;
+          ctx.fillStyle = light() > 0.18 ? accent : '#ffe2ab';
+          ctx.fillRect(x, y, 18, 4);
+        }
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = accent; ctx.fillRect(4, 0, 2, size);
+    });
+    return new THREE.MeshBasicMaterial({ map, toneMapped: false });
+  });
   for (let i = 0; i < 20; i += 1) {
     const a = (i / 20) * Math.PI * 2;
     const dist = 26 + rand() * 9;
-    const h = 9 + rand() * 18;
+    const h = 8 + rand() * 13;
     const w = 3 + rand() * 4;
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), new THREE.MeshStandardMaterial({ color: 0x0f1826, roughness: 0.7 }));
+    const body = new THREE.BoxGeometry(w, h, w);
+    const uv = body.attributes.uv;
+    for (let j = 0; j < uv.count; j++) uv.setY(j, uv.getY(j) * h / (w * 2.5));
+    const b = new THREE.Mesh(body, facades[i % facades.length]);
     b.position.set(Math.cos(a) * dist, h / 2 - 4, Math.sin(a) * dist);
     group.add(b);
     const strip = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.18, w + 0.08), i % 2 ? cyanNeon : pinkNeon);
@@ -492,11 +595,22 @@ function buildForestCampsite(): ThemedMapResult {
   }, 44, 44);
 
   const groundMat = new THREE.MeshStandardMaterial(meadowTex ? { map: meadowTex, roughness: 0.95 } : { color: 0x4f7a53, roughness: 0.95 });
-  const dirtMat = new THREE.MeshStandardMaterial({ color: 0x9b7e5c, roughness: 0.94 });
-  const logMat = new THREE.MeshStandardMaterial({ color: 0x7a5236, roughness: 0.88 });
-  const deckWood = new THREE.MeshStandardMaterial({ color: 0xb08056, roughness: 0.82 });
+  const dirt = makeCanvasTex((ctx, s) => {
+    ctx.fillStyle = '#92674f'; ctx.fillRect(0, 0, s, s);
+    grain(ctx, s, 6);
+  }, 4, 4);
+  const wood = makeCanvasTex((ctx, s) => {
+    ctx.fillStyle = '#ae7555'; ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 32) {
+      ctx.fillStyle = '#694447'; ctx.fillRect(0, y, s, 2);
+      ctx.fillStyle = '#dda869'; ctx.fillRect(0, y + 2, s, 2);
+    }
+    grain(ctx, s, 39);
+  });
+  const dirtMat = new THREE.MeshStandardMaterial({ map: dirt, bumpMap: dirt, bumpScale: 0.015, roughness: 0.94 });
+  const logMat = new THREE.MeshStandardMaterial({ map: wood, color: 0xb4a0a3, roughness: 0.88 });
+  const deckWood = new THREE.MeshStandardMaterial({ map: wood, roughness: 0.82 });
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0x899491, roughness: 0.88 });
-  const pineMats = [0x2f5e42, 0x3b6e4c, 0x264d36].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
 
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), groundMat);
   ground.rotation.x = -Math.PI / 2;
@@ -530,17 +644,28 @@ function buildForestCampsite(): ThemedMapResult {
     stick.rotation.set(0.45, (i / 3) * Math.PI, Math.PI / 2 - 0.3);
     fireGroup.add(stick);
   }
-  const outerFlame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.32, 0.85, 7),
-    new THREE.MeshBasicMaterial({ color: 0xff7b29, transparent: true, opacity: 0.9 }),
-  );
-  outerFlame.position.y = 0.48;
-  const innerFlame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.18, 0.58, 6),
-    new THREE.MeshBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.95 }),
-  );
-  innerFlame.position.y = 0.38;
-  const fireLight = new THREE.PointLight(0xff9942, 24, 20, 1.4);
+  const flame = (base: number, tip: number, lean: number) => {
+    const geo = new THREE.LatheGeometry([[0, 0], [0.26, 0.07], [0.32, 0.23], [0.24, 0.42], [0.14, 0.64], [0, 1]]
+      .map(([x, y]) => new THREE.Vector2(x, y)), 16);
+    const pos = geo.attributes.position;
+    const colors: number[] = [];
+    const hot = new THREE.Color(base), cool = new THREE.Color(tip), color = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const h = pos.getY(i);
+      pos.setX(i, pos.getX(i) + lean * h * Math.sin(7 * h));
+      color.lerpColors(hot, cool, h).multiplyScalar(1.5 - h * 0.5);
+      colors.push(color.r, color.g, color.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.84, depthWrite: false }));
+    mesh.position.y = 0.15;
+    return mesh;
+  };
+  const outerFlame = flame(0xffc136, 0xf13820, 0.16);
+  const innerFlame = flame(0xfff3c0, 0xffb01b, -0.23);
+  innerFlame.geometry.scale(0.88, 0.74, 0.88).translate(0, 0, 0.13);
+  innerFlame.renderOrder = 1;
+  const fireLight = new THREE.PointLight(0xff9942, 6, 15, 1.4);
   fireLight.position.y = 1.1;
   fireGroup.add(outerFlame, innerFlame, fireLight);
   group.add(fireGroup);
@@ -613,12 +738,17 @@ function buildForestCampsite(): ThemedMapResult {
     trunk.userData.isEnvironmentCollider = true;
     colliders.push(trunk);
     pg.add(trunk);
-    for (let tier = 0; tier < 3; tier += 1) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry((1.45 - tier * 0.32) * sc, (1.85 - tier * 0.2) * sc, 7), pineMats[(i + tier) % 3]);
-      cone.position.y = (2.1 + tier * 1.05) * sc;
-      cone.castShadow = true;
-      pg.add(cone);
+    const pine = treeFoliage().canopy(1, false, 1.8 * sc, sc, i * 2.4);
+    const { position, color } = pine.geometry.attributes;
+    for (let j = 0; j < position.count; j++) {
+      const y = position.getY(j);
+      const taper = Math.max(0.14, 0.86 - Math.max(0, y) * 0.31);
+      position.setXYZ(j, position.getX(j) * taper, y > 0 ? y * 1.56 : y, position.getZ(j) * taper);
+      color.setXYZ(j, color.getX(j) * 0.37, color.getY(j) * 0.61, color.getZ(j) * 0.78);
     }
+    pine.position.y = 1.8 * sc;
+    pine.scale.setScalar(sc);
+    pg.add(pine);
     group.add(pg);
     registerMovable(pg, `森林松树 ${i + 1}`);
   }
@@ -650,7 +780,9 @@ function buildForestCampsite(): ThemedMapResult {
       const flick = Math.sin(time * 13) * 0.12 + Math.cos(time * 19) * 0.08;
       outerFlame.scale.set(1 + flick * 0.5, 1 + flick, 1 + flick * 0.5);
       innerFlame.scale.set(1 - flick * 0.4, 1 + flick * 1.2, 1 - flick * 0.4);
-      fireLight.intensity = 22 + flick * 22;
+      outerFlame.rotation.y = time * 1.7;
+      innerFlame.rotation.y = -time * 2.3;
+      fireLight.intensity = 6 + flick * 5;
       const attr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < emberCount; i += 1) {
         const e = emberSeed[i];
@@ -671,24 +803,36 @@ function buildHeroSanctuary(): ThemedMapResult {
   const movables = new Map<string, MovableItem>();
   const { registerMovable, addBox, addBench } = makeHelper(group, colliders, movables, benches, 'ruin');
 
-  const ruinTex = makeCanvasTex((ctx, s) => {
-    ctx.fillStyle = '#aeb9b6';
-    ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = 'rgba(72,88,88,0.42)';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < s; i += 64) {
-      ctx.strokeRect(i, 0, 64, 64);
-      ctx.strokeRect(i, 64, 64, 64);
-      ctx.strokeRect(i, 128, 64, 64);
-      ctx.strokeRect(i, 192, 64, 64);
+  const inlay = makeCanvasTex((ctx, s) => {
+    ctx.fillStyle = '#7a8b98'; ctx.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 16) {
+      ctx.fillStyle = '#586376'; ctx.fillRect(x, 14, 5, s - 28);
+      ctx.fillStyle = '#b7c2c6'; ctx.fillRect(x + 5, 14, 2, s - 28);
     }
-  }, 12, 12);
-
-  const stoneMat = new THREE.MeshStandardMaterial(ruinTex ? { map: ruinTex, roughness: 0.86 } : { color: 0xaeb9b6, roughness: 0.86 });
+    for (const y of [14, 33, s - 46, s - 27]) {
+      ctx.fillStyle = '#44485e'; ctx.fillRect(0, y, s, 13);
+      ctx.fillStyle = '#efb863'; ctx.fillRect(0, y + 4, s, 4);
+    }
+    grain(ctx, s);
+  });
+  const marble = new THREE.MeshStandardMaterial({ map: inlay, bumpMap: inlay, bumpScale: 0.04 });
+  const stoneMat = flagstones(1, 1);
   const ancientStone = new THREE.MeshStandardMaterial({ color: 0x849496, roughness: 0.84 });
   const mossMat = new THREE.MeshStandardMaterial({ color: 0x5c8c69, roughness: 0.92 });
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xefc052, metalness: 0.68, roughness: 0.28 });
-  const crystalMat = new THREE.MeshStandardMaterial({ color: 0x7efce0, emissive: 0x26d9b5, emissiveIntensity: 1.6, roughness: 0.18 });
+  const crystalMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, flatShading: true, emissive: 0x0b6f74, emissiveIntensity: 0.63, roughness: 0.19,
+  });
+  const gem = new THREE.LatheGeometry([[0, -1], [0.79, -0.13], [0.87, 0.51], [0, 1]]
+    .map(([x, y]) => new THREE.Vector2(x, y)), 7).toNonIndexed();
+  const gemColors = new THREE.BufferAttribute(new Float32Array(gem.attributes.position.count * 3), 3);
+  const gradient = [0x204688, 0x069ba4, 0x6ef6c8, 0xe1ffff].map(c => new THREE.Color(c));
+  for (let i = 0; i < gemColors.count; i++) {
+    const c = gradient[Math.round(gem.attributes.uv.getY(i) * 3)];
+    const tint = 0.72 + 0.28 * Math.sin(Math.floor(i / 3) * 7);
+    gemColors.setXYZ(i, c.r * tint, c.g * tint, c.b * tint);
+  }
+  gem.setAttribute('color', gemColors);
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x85583a, roughness: 0.82 });
 
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), mossMat);
@@ -699,7 +843,7 @@ function buildHeroSanctuary(): ThemedMapResult {
   group.add(ground);
 
   // Circular Ancient Plaza
-  const plaza = new THREE.Mesh(new THREE.CircleGeometry(12.5, 48), stoneMat);
+  const plaza = new THREE.Mesh(new THREE.CircleGeometry(12.5, 48), flagstones(7, 7));
   plaza.rotation.x = -Math.PI / 2;
   plaza.position.y = 0.015;
   plaza.receiveShadow = true;
@@ -727,7 +871,7 @@ function buildHeroSanctuary(): ThemedMapResult {
     const h = i % 3 === 0 ? 2.2 : 4.2;
     const pg = new THREE.Group();
     pg.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, h, 10), ancientStone);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, h, 20), marble);
     col.position.y = h / 2; col.castShadow = true; col.receiveShadow = true;
     col.userData.isEnvironmentCollider = true;
     colliders.push(col);
@@ -748,9 +892,9 @@ function buildHeroSanctuary(): ThemedMapResult {
   const altar = new THREE.Group();
   altar.position.set(0, 1.0, -11.4);
   addBox(altar, 0, 0.45, 0, 1.2, 0.9, 1.2, ancientStone, true);
-  const giantCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), crystalMat);
-  giantCrystal.position.y = 1.95;
-  giantCrystal.scale.y = 1.6;
+  const giantCrystal = new THREE.Mesh(gem, crystalMat);
+  giantCrystal.position.y = 2.2;
+  giantCrystal.scale.set(0.68, 1.08, 0.68);
   altar.add(giantCrystal);
   group.add(altar);
   registerMovable(altar, '勇者圣坛水晶');
@@ -762,9 +906,9 @@ function buildHeroSanctuary(): ThemedMapResult {
     const cg = new THREE.Group();
     cg.position.set(Math.cos(a) * 5.8, 0, Math.sin(a) * 5.8);
     addBox(cg, 0, 0.35, 0, 0.9, 0.7, 0.9, ancientStone, true);
-    const cry = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), crystalMat);
+    const cry = new THREE.Mesh(gem, crystalMat);
     cry.position.y = 1.55;
-    cry.scale.y = 1.7;
+    cry.scale.set(0.38, 0.62, 0.38);
     cg.add(cry);
     crystals.push(cry);
     group.add(cg);
@@ -787,7 +931,7 @@ function buildHeroSanctuary(): ThemedMapResult {
   addBench(-5.5, 3.2, Math.PI * 0.65, '遗迹石椅西', stoneMat, ancientStone);
   addBench(5.5, 3.2, -Math.PI * 0.65, '遗迹石椅东', stoneMat, ancientStone);
 
-  const runeLight = new THREE.PointLight(0x5efce0, 16, 18, 1.5);
+  const runeLight = new THREE.PointLight(0x5efce0, 3, 12, 1.5);
   runeLight.position.set(0, 2.2, 0);
   group.add(runeLight);
 
@@ -805,12 +949,12 @@ function buildHeroSanctuary(): ThemedMapResult {
       runeInner.rotation.z = time * 0.45;
       runeOuter.rotation.z = -time * 0.25;
       giantCrystal.rotation.y = time * 0.9;
-      giantCrystal.position.y = 1.95 + Math.sin(time * 2.2) * 0.16;
+      giantCrystal.position.y = 2.2 + Math.sin(time * 2.2) * 0.16;
       crystals.forEach((c, idx) => {
         c.rotation.y = time * 1.2 + idx;
         c.position.y = 1.55 + Math.sin(time * 2.4 + idx * 1.5) * 0.15;
       });
-      runeLight.intensity = 14 + Math.sin(time * 2.5) * 4;
+      runeLight.intensity = 3 + Math.sin(time * 2.5) * 0.8;
     },
   };
 }

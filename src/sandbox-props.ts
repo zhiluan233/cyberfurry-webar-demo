@@ -307,8 +307,8 @@ export class LaserPointer {
   enabled = false;
   active = false;
   readonly position = new THREE.Vector3();
-  private readonly dot: THREE.Mesh;
-  private readonly ring: THREE.Mesh;
+  readonly dot: THREE.Mesh;
+  readonly ring: THREE.Mesh;
 
   constructor(scene: THREE.Scene) {
     this.dot = new THREE.Mesh(

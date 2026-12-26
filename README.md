@@ -1,6 +1,6 @@
 # CyberFurry WebAR Demo
 
-面向 Android Chrome / ARCore 的 WebXR VRM 角色演示，也可在桌面与普通移动浏览器中使用同一套角色控制，在非 AR 地图内体验动作、行为和寻路。生产版本需要先选择本地 VRM；关节测试角色仅在开发模式提供，不进入生产构建。部分代码由 AI 开发。
+面向 Android Chrome / ARCore 的 WebXR VRM 角色演示。桌面与移动浏览器打开后会直接载入白狐「雪岚」，可以在公园里试动作、换装、拍照和寻路。也可以导入自己的 VRM。部分代码与角色资产由 AI 辅助制作。
 
 ## 运行与验证
 
@@ -20,6 +20,22 @@ npm run preview
 `npm test` 使用 Node 内置测试运行器与 `tests/register.mjs` 中的 TypeScript 加载器，需要 Node.js **22.15 或更高版本**。测试覆盖寻路、行为、碰撞/移动控制、程序化骨骼动作与材质兼容等逻辑；模拟测试不等于浏览器渲染或 AR 真机验证。浏览器验收记录见 [`docs/browser-qa.md`](docs/browser-qa.md)；AR 真机验收尚未进行。
 
 构建结果输出到 `public/`，该目录可作为静态站点部署。生成的 JS/CSS 位于 `public/assets/app/`；已有的 `public/config/` 和 `public/assets/animation/` 会保留。
+
+## 角色与画面
+
+- 顶栏「导入 VRM」或拖入文件可在非 AR 模式添加角色。「角色」面板支持替换、克隆、移除和重新添加雪岚。底部头像打开角色列表，旁边的动作按钮可再次点击取消。
+- 「沙盒」可切换地图、时段与摄影棚。「拍摄」的电影光影模式包含分段漫反射、轮廓线、接触阴影、柔光和景深。轻量模式保留材质着色，省去全屏后期。原始材质模式关闭这两项处理。WebXR 会话直接绘制到设备帧缓冲。
+- 「三渲二」的材质处理适用于标准材质。导入角色的 MToon 和自定义着色器保留各自的光照处理。按 H 进入拍照模式，支持普通 PNG 和透明立绘。导出时隐藏路径、选择环、操作轴和碰撞胶囊。
+
+### 编辑雪岚
+
+[Blender 4.2 工程](art/yuki.blend) 保留细分前的网格、骨骼权重、`Pigment` 顶点色和表情形态键。可在编辑模式用 `Select ·` 开头的顶点组选中部件。网页加载的是 [VRM 1.0](public/assets/models/yuki.vrm)，含 22 个人形骨骼和一根独立尾骨。面部支持眨眼、微笑、生气、惊讶和张嘴。角色库仅用于观察比例与轮廓，工程没有链接或打包参考模型。
+
+以下命令从 [角色脚本](tools/character/) 重新生成 `dist/character/yuki.blend` 并写入网页使用的 VRM。需先安装 Blender 4.2，按本机路径调整可执行文件。脚本不会读取或覆盖 `art/yuki.blend` 中的手动修改。直接编辑该工程后，需要另行导出 VRM。
+
+```powershell
+& 'D:\Blender 4.2\blender.exe' --background --factory-startup --python-exit-code 1 --python tools/character/export_vrm.py
+```
 
 ## 预览操作
 
@@ -113,7 +129,7 @@ Gizmo 拖动暂停物理与任务推进，保留行为、目标和路线；松�
 
 ## 同地图演示
 
-1. 选择本地 VRM，选择“同地图特色场景”中的项目，点击“演示此场景”。角色与相机会转移到对应区域，自动选择适合的动作并开始演示。
+1. 使用雪岚或本地 VRM，选择“同地图特色场景”中的项目，点击“演示此场景”。角色与相机会转移到对应区域，自动选择适合的动作并开始演示。
 2. 在中央广场查看步行、高抬腿与律动；林间跑道查看跑步与冲刺；多向练习场查看后退、左右侧移与滑步。
 3. 选择观景台楼梯、瞭望梯、低矮隧道、矮门、花箱掩体、静音步道、康复步道、湿地泳池、独木桥或溪畔跳石，检查不同动作细节。
 4. 选择“绕障 · 寻路迷宫”，分别使用寻路模式和移动模式启动演示，比较自动绕墙与直线受阻。手动行为也可在同张地图上运行。
@@ -125,11 +141,12 @@ Gizmo 拖动暂停物理与任务推进，保留行为、目标和路线；松�
 
 导入 VRM 后，点击“打开 VRMA 动画”选择本地 `.vrma`，可循环播放、暂停、继续和停止。**显式 VRMA 预览优先于 Locomotion 程序动作**，预览期间仍能移动与放置角色；改变步态不会覆盖正在预览的片段。停止预览后恢复当前步态对应的动作；更换角色会清除预览。无效文件会报告错误，并保留已有的有效预览。
 
-默认动画路径：
+雪岚使用程序动作，也可手动预览本地 VRMA。导入其他角色时会尝试加载配置中的动画。仓库不附带这些片段，部署时可以按以下路径添加。
 
 ```text
 public/assets/animation/idle.vrma
-public/assets/animation/walk.vrma
+public/assets/animation/walk_liuan.vrma
+public/assets/animation/run.vrma
 public/assets/animation/jump.vrma
 ```
 
@@ -176,6 +193,11 @@ CPU 深度图会被降采样并反投影为三角网格，用于角色碰撞探�
 
 ```text
 src/main.ts                   界面、多角色花名册、相机、Gizmo 与主循环
+src/hud.ts                    面板切换、快捷动作与键盘焦点
+src/hud-icons.ts              内联 SVG 图标
+src/illustrated-renderer.ts    材质光照和景深、轮廓、柔光合成
+src/park-scenery.ts            植物图集、树冠和花坛
+src/sky-dome.ts                云层、远山与昼夜天空
 src/character-controller.ts  角色加载、身高缩放、坐姿/反应、风力/视线与移动碰撞
 src/navigation.ts            有限范围动态 A* 寻路
 src/behaviors.ts             15 种行为的目标与停留策略
