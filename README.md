@@ -143,7 +143,7 @@ Gizmo 拖动暂停物理与任务推进，保留行为、目标和路线；松�
 
 导入 VRM 后，点击“打开 VRMA 动画”选择本地 `.vrma`，可循环播放、暂停、继续和停止。**显式 VRMA 预览优先于 Locomotion 程序动作**，预览期间仍能移动与放置角色；改变步态不会覆盖正在预览的片段。停止预览后恢复当前步态对应的动作；更换角色会清除预览。无效文件会报告错误，并保留已有的有效预览。
 
-雪岚使用程序动作，也可手动预览本地 VRMA。导入其他角色时会尝试加载配置中的动画。仓库不附带这些片段，部署时可以按以下路径添加。
+雪岚和导入、替换、克隆的角色都会读取 [`public/config/character.json`](public/config/character.json) 中的 `animations`。仓库不附带这些片段，部署时可以按以下默认路径添加。
 
 ```text
 public/assets/animation/idle.vrma
@@ -152,7 +152,7 @@ public/assets/animation/run.vrma
 public/assets/animation/jump.vrma
 ```
 
-自然步行风格优先使用成功载入的 idle/walk/jump 默认片段；其他风格使用程序动画。默认片段缺失或载入失败时回退到程序动画。配置位于 [`public/config/character.json`](public/config/character.json)。
+默认优先播放配置的 `walk`，待机和跳跃分别使用 `idle` 和 `jump`。某个片段缺失或无效时，只有对应动作回退到程序动画。VRMA 面板会显示加载数量和失败的动作名。自动分配性格会保留已加载的 VRMA，手动选择性格或程序步态仍可切换动作。
 
 ## 旧版 VRM 泛白修复
 

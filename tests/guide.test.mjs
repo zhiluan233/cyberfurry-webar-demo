@@ -5,14 +5,16 @@ import * as THREE from 'three';
 import { VRM, VRMRequiredHumanBoneName } from '@pixiv/three-vrm';
 import { CharacterController } from '../src/character-controller.ts';
 import { IllustrationMaterials } from '../src/illustrated-renderer.ts';
+import { PersonalityAndTheater } from '../src/personality-dialogue.ts';
 
-async function loadGuide(t) {
+async function loadGuide(t, animations = {}) {
   // Three's FileLoader emits progress events even for local blob URLs.
   if (typeof ProgressEvent === 'undefined') {
     globalThis.ProgressEvent = Event;
     t.after(() => { delete globalThis.ProgressEvent; });
   }
   const config = JSON.parse(readFileSync(new URL('../public/config/character.json', import.meta.url)));
+  config.animations = animations;
   const bytes = readFileSync(new URL('../public/assets/models/yuki.vrm', import.meta.url));
   const actor = new CharacterController(new THREE.Scene(), config, () => {});
   t.after(() => actor.dispose());
@@ -20,6 +22,95 @@ async function loadGuide(t) {
   assert.ok(actor.loaded && actor.vrmInstance instanceof VRM);
   return actor;
 }
+
+// A two-key hips movement, parsed by the real VRMA loader without network requests.
+function hipClip(height, loop = true) {
+  const data = Buffer.from(new Float32Array([0, 1, 0, 1, 0, 0, height, 0]).buffer);
+  const gltf = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: 'hips', translation: [0, 1, 0] }],
+    extensionsUsed: ['VRMC_vrm_animation'],
+    extensions: { VRMC_vrm_animation: { specVersion: '1.0', humanoid: { humanBones: { hips: { node: 0 } } } } },
+    animations: [{ samplers: [{ input: 0, output: 1 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }],
+    buffers: [{ byteLength: data.length, uri: 'data:application/octet-stream;base64,' + data.toString('base64') }],
+    bufferViews: [{ buffer: 0, byteLength: 8 }, { buffer: 0, byteOffset: 8, byteLength: 24 }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [1] },
+      { bufferView: 1, componentType: 5126, count: 2, type: 'VEC3' },
+    ],
+  };
+  return { url: 'data:model/gltf+json;base64,' + Buffer.from(JSON.stringify(gltf)).toString('base64'), loop, fadeSeconds: 0.1 };
+}
+
+function onFloor(actor) {
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(20, 20));
+  ground.rotation.x = -Math.PI / 2;
+  ground.updateMatrixWorld(true);
+  const camera = new THREE.PerspectiveCamera();
+  actor.place(new THREE.Vector3());
+  return () => actor.update(1 / 60, camera, null, { meshes: [ground] });
+}
+
+test('guide and local replacement both activate configured VRMA until a procedural gait is chosen', async t => {
+  const actor = await loadGuide(t, { idle: hipClip(1.01), walk: hipClip(1.05), jump: hipClip(1.2, false) });
+  for (const source of ['guide', 'local']) {
+    if (source === 'local') await actor.loadFile(actor.sourceFile, 'local');
+    const tick = onFloor(actor);
+    const check = key => {
+      assert.equal(actor.currentActionKey, key, source);
+      assert.ok(actor.currentAction?.isRunning(), `${source} should play ${key}`);
+    };
+    actor.joystick.set(0, 0);
+    for (let i = 0; i < 30; i++) tick();
+    check('idle');
+    actor.joystick.set(0, -1);
+    tick();
+    check('walk');
+    actor.jump();
+    tick();
+    check('jump');
+    actor.setLocomotion('walk');
+    for (let i = 0; i < 60; i++) tick();
+    assert.equal(actor.motionState, 'walk');
+    assert.equal(actor.currentAction, null);
+  }
+});
+
+test('automatic personality goals preserve a custom VRMA gait while manual choices still override it', async t => {
+  const actor = await loadGuide(t, { idle: hipClip(1.01), custom: hipClip(1.05) });
+  const tick = onFloor(actor);
+  const theater = new PersonalityAndTheater();
+  theater.setPersonality(actor, 'hero', 'auto');
+  assert.equal(actor.currentActionKey, 'idle');
+  for (let i = 0; i < 40; i++) {
+    theater.update(1 / 60, [actor], new THREE.Vector3(), [], () => null, false);
+    tick();
+  }
+  assert.ok(actor.externalGoal, 'personality should still choose a destination');
+  assert.equal(actor.currentActionKey, 'custom');
+  assert.ok(actor.currentAction.isRunning());
+  theater.setPersonality(actor, 'hero');
+  assert.equal(actor.locomotionStyle, 'hero-stride');
+  assert.equal(actor.currentAction, null);
+});
+
+test('invalid VRMA falls back per state without disabling other configured clips', async t => {
+  const warnings = t.mock.method(console, 'warn', () => {});
+  const actor = await loadGuide(t, {
+    idle: hipClip(1.01), walk: hipClip(1.05), jump: { url: 'data:text/html,%3Chtml%3E404%3C/html%3E', loop: false },
+  });
+  assert.ok(warnings.mock.calls.some(call => call.arguments.join(' ').includes('jump')));
+  const tick = onFloor(actor);
+  for (let i = 0; i < 30; i++) tick();
+  assert.equal(actor.currentActionKey, 'idle');
+  actor.jump();
+  tick();
+  assert.equal(actor.motionState, 'jump');
+  assert.equal(actor.currentAction, null);
+  actor.joystick.set(0, -1);
+  for (let i = 0; i < 60; i++) tick();
+  assert.equal(actor.currentActionKey, 'walk');
+  assert.ok(actor.currentAction.isRunning());
+});
 
 test('bundled guide loads through the production controller and walking deforms its skin', async t => {
   const actor = await loadGuide(t);
@@ -51,17 +142,13 @@ test('bundled guide loads through the production controller and walking deforms 
   });
   assert.ok(sample, 'guide must have vertices bound to the foot');
 
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(20, 20));
-  ground.rotation.x = -Math.PI / 2;
-  ground.updateMatrixWorld(true);
-  const camera = new THREE.PerspectiveCamera();
-  actor.place(new THREE.Vector3());
+  const tick = onFloor(actor);
   actor.setLocomotion('walk');
   actor.joystick.set(0, -1);
   const stride = new THREE.Box3();
   const local = new THREE.Vector3();
   for (let i = 0; i < 60; i++) {
-    actor.update(1 / 60, camera, null, { meshes: [ground] });
+    tick();
     if (i < 20) continue; // Exclude the spawn drop and the initial transition from the rest pose.
     actor.root.updateMatrixWorld(true);
     // Mesh-local coordinates exclude the character's translation across the floor.

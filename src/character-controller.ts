@@ -248,6 +248,7 @@ export class CharacterController {
   get capsuleRadius(): number { return this.config.character.capsule.radiusMeters * this.heightScale; }
   get capsuleHeight(): number { return this.config.character.capsule.heightMeters * this.heightScale; }
   get hasVRM(): boolean { return this.vrm !== null; }
+  get loadedAnimationKeys(): string[] { return Object.keys(this.actions); }
   get vrmInstance(): VRM | null { return this.vrm; }
   get expressions(): ExpressionPreview | null { return this.loaded ? this.expressionPreview : null; }
   get navigationMode(): NavigationMode { return this.navigator.mode; }
@@ -412,12 +413,10 @@ export class CharacterController {
       this.rootMotionPrevTime = 0;
       this.initializePose(name => nextVrm.humanoid.getNormalizedBoneNode(name), contacts.feet);
       this.procedural?.configureCrawlContacts(contacts.crawl);
-      if (source === 'guide') {
-        if (this.procedural) this.procedural.relaxedStance = true;
-        this.setLocomotion('walk');
-      } else {
-        await this.loadAnimations(nextVrm);
-      }
+      if (this.procedural) this.procedural.relaxedStance = source === 'guide';
+      this.locomotionStyle = getDefaultVrmaLocomotionStyle(this.config.animations);
+      await this.loadAnimations(nextVrm);
+      if (this.vrm !== nextVrm) return;
       this.loaded = true;
       this.setMotionState('idle', true);
     } finally {
@@ -436,15 +435,10 @@ export class CharacterController {
       const loader = new GLTFLoader();
       loader.register(parser => new VRMAnimationLoaderPlugin(parser));
       const gltf = await loader.loadAsync(objectUrl);
-      const animation = (gltf.userData.vrmAnimations as VRMAnimation[] | undefined)?.[0];
-      if (!animation) throw new Error('文件中没有有效的 VRMA 动画');
       if (this.vrm !== vrm || this.mixer !== mixer || !this.loaded) {
         throw new Error('角色已更换，请重新选择动画');
       }
-      const clip = createVRMAnimationClip(animation, vrm);
-      if (!clip.tracks.length || !Number.isFinite(clip.duration) || clip.duration <= 0) {
-        throw new Error('动画没有可用于当前角色的有效轨道');
-      }
+      const clip = this.createClip(gltf.userData.vrmAnimations, vrm);
 
       // Replace only after validation so a bad file leaves the current preview playing.
       this.armSpread?.restore();
@@ -1141,23 +1135,35 @@ export class CharacterController {
     return out.set(rx * cosY + rz * sinY, 0, -rx * sinY + rz * cosY);
   }
 
+  private createClip(animations: VRMAnimation[] | undefined, vrm: VRM): THREE.AnimationClip {
+    const animation = animations?.[0];
+    if (!animation) throw new Error('文件中没有有效的 VRMA 动画');
+    const clip = createVRMAnimationClip(animation, vrm);
+    if (!clip.tracks.length || !Number.isFinite(clip.duration) || clip.duration <= 0) {
+      throw new Error('动画没有可用于当前角色的有效轨道');
+    }
+    return clip;
+  }
+
   private async loadAnimations(vrm: VRM): Promise<void> {
     const loader = new GLTFLoader();
     loader.register(parser => new VRMAnimationLoaderPlugin(parser));
-    const entries = Object.entries(this.config.animations).filter(([, settings]) => Boolean(settings?.url));
-    const results = await Promise.allSettled(entries.map(async ([state, settings]) => {
-      const gltf = await loader.loadAsync(settings.url);
-      const animation = (gltf.userData.vrmAnimations as VRMAnimation[] | undefined)?.[0];
-      if (!animation || !this.mixer) throw new Error(`${state} 动画文件无效`);
-      const clip = createVRMAnimationClip(animation, vrm);
-      this.registerAnimationClip(state, clip, settings);
+    await Promise.all(Object.entries(this.config.animations ?? {}).map(async ([state, settings]) => {
+      if (!settings?.url) return;
+      try {
+        const gltf = await loader.loadAsync(settings.url);
+        if (this.vrm !== vrm) return;
+        const clip = this.createClip(gltf.userData.vrmAnimations, vrm);
+        this.registerAnimationClip(state, clip, settings);
+      } catch (error) {
+        console.warn(`VRMA 载入失败 [${state}]`, settings.url, error);
+      }
     }));
-    const loadedCount = results.filter(result => result.status === 'fulfilled').length;
-    if (loadedCount < entries.length) this.toast(`已载入 ${loadedCount}/${entries.length} 个 VRMA 动画片段`);
   }
 
   private setMotionState(next: MotionState, force = false): void {
-    const nextKey = this.resolveActionKeyForState(next);
+    const key = this.resolveActionKeyForState(next);
+    const nextKey = key && this.actions[key] ? key : null;
     if (!force && this.motionState === next && this.currentActionKey === nextKey) return;
     const previous = this.currentAction;
     this.motionState = next;

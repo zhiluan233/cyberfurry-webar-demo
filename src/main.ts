@@ -11,7 +11,6 @@ import { BEHAVIORS } from './behaviors';
 import {
   LOCOMOTION_STYLES,
   getAllLocomotionDefinitions,
-  getDefaultVrmaLocomotionStyle,
   type LocomotionStyle,
 } from './locomotion';
 import type { NavigationMode } from './navigation';
@@ -46,7 +45,7 @@ interface CharacterSlot {
   controller: CharacterController;
   pose: PoseController;
   interactMode: InteractMode;
-  autoGaitApplied: boolean;
+  gaitBeforeTerrain?: LocomotionStyle;
   prevY: number;
   rig?: PreviewRigFactory;
   tail?: THREE.Object3D;
@@ -110,7 +109,7 @@ async function bootstrap(): Promise<void> {
   const hud = setupHud();
   const config = await loadConfig();
   const locomotionOptions = getAllLocomotionDefinitions(config.animations);
-  const defaultLocomotionStyle = getDefaultVrmaLocomotionStyle(config.animations);
+  const configuredClips = Object.keys(config.animations ?? {}).filter(key => config.animations[key]?.url);
   const findLocomotionDef = (id: LocomotionStyle) =>
     locomotionOptions.find(item => item.id === id) ?? LOCOMOTION_STYLES.find(item => item.id === id);
   const scene = new THREE.Scene();
@@ -294,7 +293,6 @@ async function bootstrap(): Promise<void> {
       controller,
       pose,
       interactMode: 'normal',
-      autoGaitApplied: false,
       prevY: 0,
     };
     slots.push(slot);
@@ -325,8 +323,8 @@ async function bootstrap(): Promise<void> {
     return cachedNonARColliders;
   }
 
-  function applyPersonalityWithProps(slot: CharacterSlot, pid: PersonalityId): void {
-    const spec = theater.setPersonality(slot.controller, pid);
+  function applyPersonalityWithProps(slot: CharacterSlot, pid: PersonalityId, source: 'manual' | 'auto' = 'manual'): void {
+    const spec = theater.setPersonality(slot.controller, pid, source);
     if (pid !== 'none') {
       slot.interactMode = 'normal';
       if (element<HTMLInputElement>('personality-link-props').checked) {
@@ -339,7 +337,7 @@ async function bootstrap(): Promise<void> {
     if (!element<HTMLInputElement>('auto-assign-personality').checked) return;
     const existing = slots.filter(s => s !== slot).map(s => theater.getPersonality(s.controller.id));
     const chosen = pickAutoPersonality(existing);
-    applyPersonalityWithProps(slot, chosen);
+    applyPersonalityWithProps(slot, chosen, 'auto');
   }
 
   const guide = createSlot('角色 1');
@@ -619,14 +617,13 @@ async function bootstrap(): Promise<void> {
           const suggested = nature.getSuggestedGait(char.position, slot.prevY);
           if (suggested) {
             if (char.locomotionStyle !== suggested) {
+              slot.gaitBeforeTerrain ??= char.locomotionStyle;
               char.setLocomotion(suggested);
-              slot.autoGaitApplied = true;
               if (i === activeSlotIndex) { styleSelect.value = char.locomotionStyle; updateStyleDescription(); }
             }
-          } else if (slot.autoGaitApplied) {
-            const p = theater.getPersonality(char.id);
-            char.setLocomotion(p !== 'none' ? theater.getSpec(p).defaultGait : defaultLocomotionStyle);
-            slot.autoGaitApplied = false;
+          } else if (slot.gaitBeforeTerrain) {
+            char.setLocomotion(slot.gaitBeforeTerrain);
+            slot.gaitBeforeTerrain = undefined;
             if (i === activeSlotIndex) { styleSelect.value = char.locomotionStyle; updateStyleDescription(); }
           }
         }
@@ -936,7 +933,7 @@ async function bootstrap(): Promise<void> {
     navSelect.addEventListener('change', () => activeChar().setNavigationMode(navSelect.value as NavigationMode));
     styleSelect.addEventListener('change', () => {
       const s = activeSlot();
-      s.autoGaitApplied = false;
+      s.gaitBeforeTerrain = undefined;
       s.controller.setLocomotion(styleSelect.value as LocomotionStyle);
       styleSelect.value = s.controller.locomotionStyle;
       updateStyleDescription();
@@ -2384,6 +2381,7 @@ async function bootstrap(): Promise<void> {
         const s = activeSlot();
         attachments.clearCharacter(s.controller.id);
         await s.controller.loadFile(file);
+        s.gaitBeforeTerrain = undefined;
         s.rig = undefined;
         s.tail = undefined;
         tour = false; stationRunning = false;
@@ -2486,9 +2484,16 @@ async function bootstrap(): Promise<void> {
     pauseVRMAButton.disabled = !c.previewing;
     stopVRMAButton.disabled = !c.previewing;
     pauseVRMAButton.textContent = c.previewPaused ? '继续' : '暂停';
-    vrmaStatus.textContent = c.previewing
-      ? `${c.previewPaused ? '已暂停' : '循环播放'}：${c.previewFileName}`
-      : c.hasVRM ? '选择 .vrma 应用于当前角色' : '请先载入 VRM 角色';
+    if (c.previewing) {
+      vrmaStatus.textContent = `${c.previewPaused ? '已暂停' : '循环播放'}：${c.previewFileName}`;
+    } else if (c.hasVRM && configuredClips.length) {
+      const loaded = c.loadedAnimationKeys;
+      const missing = configuredClips.filter(key => !loaded.includes(key));
+      vrmaStatus.textContent = `已载入 ${loaded.length}/${configuredClips.length} 个配置动画`
+        + (missing.length ? ` · ${missing.join('、')} 使用程序动作` : '');
+    } else {
+      vrmaStatus.textContent = c.hasVRM ? '选择 .vrma 应用于当前角色' : '请先载入 VRM 角色';
+    }
   }
 
   async function startAR(): Promise<void> {

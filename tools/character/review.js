@@ -54,7 +54,8 @@ async function render() {
   const config = await (await fetch('/config/character.json')).json();
   const response = await fetch('/assets/models/yuki.vrm');
   if (!response.ok) throw new Error('VRM ' + response.status);
-  const actor = new CharacterController(scene, config, console.warn);
+  // Keep the pose comparison independent of whichever VRMA files are deployed.
+  const actor = new CharacterController(scene, { ...config, animations: {} }, console.warn);
   await actor.loadFile(new File([await response.blob()], '雪岚.vrm'), 'guide');
   const pose = new PoseController();
   actor.poseRestorer = () => pose.restore();

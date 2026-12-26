@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CharacterController, ReactionKind } from './character-controller';
-import type { LocomotionStyle } from './locomotion';
+import { isVrmaLocomotionStyle, type LocomotionStyle } from './locomotion';
 import type { BenchSpot } from './nature-scene';
 import type { PropId } from './attachments';
 import type { PosePresetId } from './pose-editor';
@@ -577,6 +577,13 @@ export const DIALOGUE_SCRIPTS: readonly DialogueScript[] = [
   },
 ];
 
+// Autopilot changes goals repeatedly. Keep the selected VRMA across those changes.
+function applyPersonalityGait(character: CharacterController, style: LocomotionStyle, source: 'manual' | 'auto' = 'auto'): void {
+  const selected = character.locomotionStyle;
+  if (source === 'auto' && (selected === 'default' || isVrmaLocomotionStyle(selected)) && character.loadedAnimationKeys.length) return;
+  character.setLocomotion(style);
+}
+
 interface PersonalityState {
   personality: PersonalityId;
   timer: number;
@@ -628,7 +635,7 @@ export class PersonalityAndTheater {
     return PERSONALITIES.find(p => p.id === personality) ?? PERSONALITIES[0];
   }
 
-  setPersonality(character: CharacterController, personality: PersonalityId): PersonalitySpec {
+  setPersonality(character: CharacterController, personality: PersonalityId, source: 'manual' | 'auto' = 'manual'): PersonalitySpec {
     const spec = this.getSpec(personality);
     if (personality === 'none') {
       this.states.delete(character.id);
@@ -645,7 +652,7 @@ export class PersonalityAndTheater {
       quipCooldown: 3 + Math.random() * 4,
     });
     if (character.loaded) {
-      character.setLocomotion(spec.defaultGait);
+      applyPersonalityGait(character, spec.defaultGait, source);
     }
     if (spec.moods.length) {
       this.pushBubble(character.id, spec.moods[0], 2.0, true);
@@ -791,7 +798,7 @@ export class PersonalityAndTheater {
         // Prankster runs right up to photobomb the lens!
         const bombSpot = camPos.clone().addScaledVector(camForward, 1.85);
         bombSpot.y = 0;
-        c.setLocomotion('sprint');
+        applyPersonalityGait(c, 'sprint');
         c.externalGoal = bombSpot;
         c.externalStopDistance = 0.25;
         c.externalActivity = '冲向镜头抢镜！😜';
@@ -853,7 +860,7 @@ export class PersonalityAndTheater {
             0,
             THREE.MathUtils.clamp(c.position.z + (awayZ / len) * 4.5, -14, 14),
           );
-          c.setLocomotion('sneak');
+          applyPersonalityGait(c, 'sneak');
           c.externalGoal = state.goal;
           c.externalStopDistance = 0.35;
           c.externalActivity = '害羞躲避中';
@@ -922,14 +929,14 @@ export class PersonalityAndTheater {
     if (state.personality === 'energetic' || state.personality === 'prankster') {
       if (roll < 0.48 && getNearestBall(c.position)) {
         state.chaseBall = true;
-        c.setLocomotion(state.personality === 'prankster' ? 'skate' : 'run');
+        applyPersonalityGait(c, state.personality === 'prankster' ? 'skate' : 'run');
         state.timer = 7 + Math.random() * 4;
         return;
       }
       const spot = isParkMap && roll < 0.8
         ? LANDMARK_SPOTS.track[Math.floor(Math.random() * LANDMARK_SPOTS.track.length)].clone()
         : this.randomOpenSpot(isParkMap, 10);
-      c.setLocomotion(state.personality === 'prankster' ? (roll < 0.65 ? 'swagger' : 'backward') : (roll < 0.6 ? 'skip' : 'sprint'));
+      applyPersonalityGait(c, state.personality === 'prankster' ? (roll < 0.65 ? 'swagger' : 'backward') : (roll < 0.6 ? 'skip' : 'sprint'));
       state.goal = spot;
       c.externalGoal = spot;
       c.externalStopDistance = 0.4;
@@ -942,7 +949,7 @@ export class PersonalityAndTheater {
       if (state.personality === 'knight' && others.length && roll < 0.5) {
         const vip = others[Math.floor(Math.random() * others.length)];
         const guardSpot = vip.position.clone().add(new THREE.Vector3(1.1, 0, 0.8));
-        c.setLocomotion('march');
+        applyPersonalityGait(c, 'march');
         c.externalGoal = guardSpot;
         c.externalStopDistance = 0.55;
         c.externalActivity = `护卫 ${vip.displayName} 🛡️`;
@@ -952,7 +959,7 @@ export class PersonalityAndTheater {
       const spot = isParkMap && roll < 0.65
         ? LANDMARK_SPOTS.curious[Math.floor(Math.random() * LANDMARK_SPOTS.curious.length)].clone()
         : this.randomOpenSpot(isParkMap, 8);
-      c.setLocomotion(state.personality === 'hero' ? 'hero-stride' : 'march');
+      applyPersonalityGait(c, state.personality === 'hero' ? 'hero-stride' : 'march');
       c.externalGoal = spot;
       c.externalStopDistance = 0.45;
       c.externalActivity = state.personality === 'hero' ? '勇者巡逻冒险中 ⚔️' : '皇家巡逻中 🛡️';
@@ -964,7 +971,7 @@ export class PersonalityAndTheater {
       if (roll < 0.62 && benches.length) {
         const b = benches[Math.floor(Math.random() * benches.length)];
         state.sitBench = b;
-        c.setLocomotion(state.personality === 'sleepy' ? 'drowsy' : 'walk');
+        applyPersonalityGait(c, state.personality === 'sleepy' ? 'drowsy' : 'walk');
         c.externalGoal = b.position.clone();
         c.externalStopDistance = 0.5;
         c.externalActivity = `去${b.label}打盹`;
@@ -972,7 +979,7 @@ export class PersonalityAndTheater {
         return;
       }
       const spot = this.randomOpenSpot(isParkMap, 5);
-      c.setLocomotion(state.personality === 'sleepy' ? 'drowsy' : 'walk');
+      applyPersonalityGait(c, state.personality === 'sleepy' ? 'drowsy' : 'walk');
       c.externalGoal = spot;
       c.externalStopDistance = 0.45;
       c.externalActivity = state.personality === 'sleepy' ? '迷糊梦游中 💤' : '佛系散步中 ☕';
@@ -982,7 +989,7 @@ export class PersonalityAndTheater {
 
     if (state.personality === 'idol' || state.personality === 'royal' || state.personality === 'angel') {
       const spot = LANDMARK_SPOTS.plaza[Math.floor(Math.random() * LANDMARK_SPOTS.plaza.length)].clone();
-      c.setLocomotion(spec.defaultGait);
+      applyPersonalityGait(c, spec.defaultGait);
       c.externalGoal = spot;
       c.externalStopDistance = 0.3;
       c.externalActivity = state.personality === 'idol' ? '舞台营业中 🎤' : state.personality === 'royal' ? '优雅走猫步 👑' : '轻盈漫游中 👼';
@@ -995,7 +1002,7 @@ export class PersonalityAndTheater {
       if (others.length && roll < 0.55) {
         const friend = others[Math.floor(Math.random() * others.length)];
         const keepDist = state.personality === 'tsundere' ? 2.1 : 1.15;
-        c.setLocomotion(spec.defaultGait);
+        applyPersonalityGait(c, spec.defaultGait);
         c.externalGoal = friend.position.clone();
         c.externalStopDistance = keepDist;
         c.externalActivity = state.personality === 'tsundere' ? `傲娇偷看 ${friend.displayName}` : `好奇观察 ${friend.displayName}`;
@@ -1007,7 +1014,7 @@ export class PersonalityAndTheater {
     const spot = isParkMap && state.personality === 'shy'
       ? LANDMARK_SPOTS.garden[Math.floor(Math.random() * LANDMARK_SPOTS.garden.length)].clone()
       : this.randomOpenSpot(isParkMap, 8);
-    c.setLocomotion(spec.defaultGait);
+    applyPersonalityGait(c, spec.defaultGait);
     c.externalGoal = spot;
     c.externalStopDistance = 0.45;
     c.externalActivity = `${spec.label.split(' ')[0]}自由探索`;
