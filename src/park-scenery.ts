@@ -8,6 +8,7 @@ const colors = [
   [0x398b85, 0x77bf86, 0xa2db86],
   [0x618e66, 0xa7cb66, 0xd4dc77],
   [0xbd7498, 0xffadc1, 0xffe3e7],
+  [0xc2641e, 0xffbd24, 0xfff492],
 ].map(row => row.map(c => new THREE.Color(c)));
 
 // One atlas for the whole park. Each cell is a layered brush painting with a cutout
@@ -177,7 +178,8 @@ class FoliageBatch {
 
 export function createParkFoliage(rand: () => number) {
   const material = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 1, alphaTest: 0.27, alphaToCoverage: true, map: foliageAtlas(rand),
+    vertexColors: true, roughness: 1, alphaTest: 0.27, map: foliageAtlas(rand),
+    alphaToCoverage: typeof matchMedia !== 'undefined' && !matchMedia('(pointer: coarse)').matches,
   });
   const mesh = (batch: FoliageBatch) => {
     const result = new THREE.Mesh(batch.geometry(), material);

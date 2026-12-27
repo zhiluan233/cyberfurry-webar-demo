@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import type { BenchSpot, MovableItem, SurfaceType } from './nature-scene';
 import { createParkFoliage } from './park-scenery';
 
-export type MapId = 'park' | 'sakura-shrine' | 'cyber-rooftop' | 'forest-campsite' | 'hero-sanctuary';
+import type { MapId } from './map-catalog';
+import { campfire, wetDeck } from './worlds/effects';
+import { buildVoyage } from './worlds/voyage';
+import { completeLandmark } from './worlds/landmarks';
+
+export { MAP_LIST, type MapId } from './map-catalog';
 
 export interface ThemedMapResult {
   id: MapId;
@@ -12,17 +17,10 @@ export interface ThemedMapResult {
   benches: BenchSpot[];
   movables: Map<string, MovableItem>;
   suggestedAtmosphere: 'day' | 'morning' | 'sunset' | 'night';
+  celebrate?: () => void;
   getSurfaceType: (pos: THREE.Vector3) => SurfaceType;
   update: (time: number, delta: number, windStrength: number, isNight: boolean) => void;
 }
-
-export const MAP_LIST: ReadonlyArray<{ id: MapId; label: string; description: string }> = [
-  { id: 'park', label: '运动实验公园', description: '10 大功能区全地形运动公园（经典默认）' },
-  { id: 'sakura-shrine', label: '樱花神社庭院', description: '朱红鸟居、樱花飘落、石灯笼参道与锦鲤池' },
-  { id: 'cyber-rooftop', label: '赛博霓虹天台', description: '雨夜金属天台、霓虹招牌、天桥与深夜拉面摊' },
-  { id: 'forest-campsite', label: '温馨森林露营地', description: '跃动篝火、圆木围坐、双帐篷与观星木台' },
-  { id: 'hero-sanctuary', label: '勇者遗迹广场', description: '古石符文阵、浮空水晶石碑、圣坛与宝箱' },
-];
 
 function seeded(seed: number): () => number {
   let s = seed >>> 0;
@@ -47,12 +45,6 @@ function makeCanvasTex(draw: (ctx: CanvasRenderingContext2D, size: number) => vo
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = 4;
   return tex;
-}
-
-// Keep the two outdoor maps on one leaf atlas. Each tree still owns its geometry.
-let foliage: ReturnType<typeof createParkFoliage> | undefined;
-function treeFoliage() {
-  return foliage ??= createParkFoliage(seeded(614));
 }
 
 function grain(ctx: CanvasRenderingContext2D, size: number, length = 3) {
@@ -189,6 +181,7 @@ function makeHelper(group: THREE.Group, colliders: THREE.Mesh[], movables: Map<s
 
 /** 1. Sakura Shrine Courtyard */
 function buildSakuraShrine(): ThemedMapResult {
+  const trees = createParkFoliage(seeded(614));
   const group = new THREE.Group();
   group.name = '樱花神社庭院';
   const colliders: THREE.Mesh[] = [];
@@ -341,7 +334,7 @@ function buildSakuraShrine(): ThemedMapResult {
     trunk.userData.isEnvironmentCollider = true;
     colliders.push(trunk);
     tg.add(trunk);
-    const crown = treeFoliage().canopy(3, true, 2.6 * sc, sc, idx * 2.4);
+    const crown = trees.canopy(3, true, 2.6 * sc, sc, idx * 2.4);
     crown.position.y = 2.55 * sc;
     crown.scale.set(1.18 * sc, 0.84 * sc, sc);
     tg.add(crown);
@@ -460,6 +453,7 @@ function buildCyberRooftop(): ThemedMapResult {
     [9.5, 2.9, -4.5, '深夜拉面', 'RAMEN 24H · 暖心宵夜', '#ff5cc2'],
     [-10.2, 2.8, 3.5, 'ARCADE', '像素电玩城 · OPEN', '#ffc845'],
   ];
+  const boards: THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>[] = [];
   signs.forEach(([x, y, z, title, sub, accent], idx) => {
     const sg = new THREE.Group();
     sg.position.set(x, 0, z);
@@ -472,6 +466,7 @@ function buildCyberRooftop(): ThemedMapResult {
       new THREE.MeshBasicMaterial(tex ? { map: tex, side: THREE.DoubleSide } : { color: accent, side: THREE.DoubleSide }),
     );
     board.position.set(0, y, 0.14);
+    boards.push(board);
     sg.add(board);
     group.add(sg);
     registerMovable(sg, `霓虹招牌 ${title}`);
@@ -552,6 +547,7 @@ function buildCyberRooftop(): ThemedMapResult {
     group.add(strip);
   }
 
+  const updateDeck = wetDeck(deckMat, boards);
   const l1 = new THREE.PointLight(0x2bf5df, 22, 22, 1.4);
   l1.position.set(-4, 4.5, -4);
   const l2 = new THREE.PointLight(0xff4db8, 22, 22, 1.4);
@@ -568,7 +564,8 @@ function buildCyberRooftop(): ThemedMapResult {
     movables,
     suggestedAtmosphere: 'night',
     getSurfaceType: () => 'stone',
-    update: (time) => {
+    update: (time, _delta, _wind, night) => {
+      updateDeck(time, night);
       l1.intensity = 19 + Math.sin(time * 2.4) * 3.5;
       l2.intensity = 19 + Math.cos(time * 3.1) * 3.5;
     },
@@ -577,6 +574,7 @@ function buildCyberRooftop(): ThemedMapResult {
 
 /** 3. Cozy Forest Campsite */
 function buildForestCampsite(): ThemedMapResult {
+  const trees = createParkFoliage(seeded(614));
   const group = new THREE.Group();
   group.name = '温馨森林露营地';
   const colliders: THREE.Mesh[] = [];
@@ -644,30 +642,7 @@ function buildForestCampsite(): ThemedMapResult {
     stick.rotation.set(0.45, (i / 3) * Math.PI, Math.PI / 2 - 0.3);
     fireGroup.add(stick);
   }
-  const flame = (base: number, tip: number, lean: number) => {
-    const geo = new THREE.LatheGeometry([[0, 0], [0.26, 0.07], [0.32, 0.23], [0.24, 0.42], [0.14, 0.64], [0, 1]]
-      .map(([x, y]) => new THREE.Vector2(x, y)), 16);
-    const pos = geo.attributes.position;
-    const colors: number[] = [];
-    const hot = new THREE.Color(base), cool = new THREE.Color(tip), color = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const h = pos.getY(i);
-      pos.setX(i, pos.getX(i) + lean * h * Math.sin(7 * h));
-      color.lerpColors(hot, cool, h).multiplyScalar(1.5 - h * 0.5);
-      colors.push(color.r, color.g, color.b);
-    }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.84, depthWrite: false }));
-    mesh.position.y = 0.15;
-    return mesh;
-  };
-  const outerFlame = flame(0xffc136, 0xf13820, 0.16);
-  const innerFlame = flame(0xfff3c0, 0xffb01b, -0.23);
-  innerFlame.geometry.scale(0.88, 0.74, 0.88).translate(0, 0, 0.13);
-  innerFlame.renderOrder = 1;
-  const fireLight = new THREE.PointLight(0xff9942, 6, 15, 1.4);
-  fireLight.position.y = 1.1;
-  fireGroup.add(outerFlame, innerFlame, fireLight);
+  const animateFire = campfire(fireGroup);
   group.add(fireGroup);
   registerMovable(fireGroup, '中心篝火');
 
@@ -738,7 +713,7 @@ function buildForestCampsite(): ThemedMapResult {
     trunk.userData.isEnvironmentCollider = true;
     colliders.push(trunk);
     pg.add(trunk);
-    const pine = treeFoliage().canopy(1, false, 1.8 * sc, sc, i * 2.4);
+    const pine = trees.canopy(1, false, 1.8 * sc, sc, i * 2.4);
     const { position, color } = pine.geometry.attributes;
     for (let j = 0; j < position.count; j++) {
       const y = position.getY(j);
@@ -752,15 +727,6 @@ function buildForestCampsite(): ThemedMapResult {
     group.add(pg);
     registerMovable(pg, `森林松树 ${i + 1}`);
   }
-
-  // Rising Campfire Embers
-  const emberCount = 36;
-  const emberPos = new Float32Array(emberCount * 3);
-  const emberSeed = Array.from({ length: emberCount }, () => ({ phase: rand() * 6.28, r: 0.1 + rand() * 0.45, y: rand() * 3.5 }));
-  const emberGeo = new THREE.BufferGeometry();
-  emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
-  const embers = new THREE.Points(emberGeo, new THREE.PointsMaterial({ color: 0xffbb52, size: 0.12, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
-  group.add(embers);
 
   group.updateMatrixWorld(true);
   return {
@@ -776,20 +742,8 @@ function buildForestCampsite(): ThemedMapResult {
       if (Math.hypot(pos.x, pos.z) < 5.6) return 'sand';
       return 'grass';
     },
-    update: (time, delta) => {
-      const flick = Math.sin(time * 13) * 0.12 + Math.cos(time * 19) * 0.08;
-      outerFlame.scale.set(1 + flick * 0.5, 1 + flick, 1 + flick * 0.5);
-      innerFlame.scale.set(1 - flick * 0.4, 1 + flick * 1.2, 1 - flick * 0.4);
-      outerFlame.rotation.y = time * 1.7;
-      innerFlame.rotation.y = -time * 2.3;
-      fireLight.intensity = 6 + flick * 5;
-      const attr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < emberCount; i += 1) {
-        const e = emberSeed[i];
-        e.y = (e.y + delta * 0.9) % 3.6;
-        attr.setXYZ(i, fireGroup.position.x + Math.cos(time * 2 + e.phase) * e.r, 0.35 + e.y, fireGroup.position.z + Math.sin(time * 2.2 + e.phase) * e.r);
-      }
-      attr.needsUpdate = true;
+    update: (time, delta, wind) => {
+      animateFire(time,wind);
     },
   };
 }
@@ -959,9 +913,10 @@ function buildHeroSanctuary(): ThemedMapResult {
   };
 }
 
-export function createThemedMap(id: Exclude<MapId, 'park'>): ThemedMapResult {
-  if (id === 'sakura-shrine') return buildSakuraShrine();
-  if (id === 'cyber-rooftop') return buildCyberRooftop();
-  if (id === 'forest-campsite') return buildForestCampsite();
-  return buildHeroSanctuary();
+export function createThemedMap(id: Exclude<MapId, 'park'>, compact = false): ThemedMapResult {
+  if (id === 'sakura-shrine') return completeLandmark(buildSakuraShrine(), compact);
+  if (id === 'cyber-rooftop') return completeLandmark(buildCyberRooftop(), compact);
+  if (id === 'forest-campsite') return completeLandmark(buildForestCampsite(), compact);
+  if (id === 'hero-sanctuary') return completeLandmark(buildHeroSanctuary(), compact);
+  return buildVoyage(id, compact);
 }

@@ -5,8 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#6c53dc" />
     <title>CyberFurry · WebAR 互动公园</title>
-    <script type="module" crossorigin src="./assets/app/index-CJRfBgN3.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/app/index-DpKfrQ4b.css">
+    <script type="module" crossorigin src="./assets/app/index-DKEUgUMk.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/app/three-core-BHvW8ZVg.js">
+    <link rel="modulepreload" crossorigin href="./assets/app/three-webgl-CxWPrCSk.js">
+    <link rel="modulepreload" crossorigin href="./assets/app/avatar-tools-Cfxi2ZTB.js">
+    <link rel="stylesheet" crossorigin href="./assets/app/index-C2YqaPkr.css">
   </head>
   <body class="no-actor">
     <canvas id="stage" aria-label="互动场景，拖动转向，双击地面移动" tabindex="0"></canvas>
@@ -64,6 +67,9 @@
             <dt>激光笔</dt><dd>按住 <kbd>L</kbd> 移动指针</dd>
             <dt>收起面板</dt><dd><kbd>Esc</kbd></dd>
           </dl>
+          <div class="section-label">旅行与合影</div>
+          <p>打开左上角地图，选一站「前往打卡」。抵达后可以重放场景事件、定格瞬间，再拖动镜头取景。点地图上的印章数可查看和保存旅行手账。</p>
+          <p>在「角色」中选择「原地换角」可以保留身高和挂件。用「加入队伍」邀请伙伴，再选「队伍合影」一起摆拍。</p>
           <div class="section-label">本地角色</div>
           <p>导入 VRM 会加入一个新角色。要替换当前角色，打开「角色」并选「替换 VRM」。模型只在本机读取。</p>
           <div class="section-label">增强现实</div>
@@ -71,10 +77,20 @@
         </div>
       </section>
 
+      <div id="walk-progress" class="glass non-ar-only" hidden>
+        <span id="walk-title">前往打卡点</span>
+        <b id="walk-distance"></b>
+        <button type="button" id="cancel-walk" aria-label="取消前往打卡点" data-icon="close"></button>
+      </div>
+      <div id="stamp-earned" role="status" hidden></div>
       <div id="photo-exit-bar" class="photo-exit-bar glass" hidden>
-        <button id="quick-snap-png" type="button">保存 PNG</button>
-        <button id="quick-snap-cutout" type="button">透明立绘</button>
-        <button id="quick-exit-photo" class="primary" type="button">退出拍照</button>
+        <button id="replay-event" type="button" data-icon="replay" hidden><span></span></button>
+        <button id="freeze-photo" type="button" aria-pressed="false">定格</button>
+        <button id="shuffle-group-pose" type="button" hidden>换姿势</button>
+        <button id="quick-postcard" type="button" title="保存旅行明信片">明信片</button>
+        <button id="quick-snap-png" type="button" title="保存原图 PNG">原图</button>
+        <button id="quick-snap-cutout" type="button" title="保存透明立绘 PNG">立绘</button>
+        <button id="quick-exit-photo" class="primary" type="button" aria-label="退出拍照">退出</button>
       </div>
 
       <section id="expression-panel" class="expression-panel drawer right-panel glass" aria-labelledby="expression-heading" hidden>
@@ -90,6 +106,20 @@
       <section id="workspace" class="left-panel drawer glass" aria-labelledby="panel-title" hidden>
         <div class="drawer-heading"><h2 id="panel-title">角色</h2></div>
         <div id="pane-actors" class="tab-pane pane-scroll" data-pane="actors" hidden>
+          <div class="non-ar-only cast-panel">
+            <div class="section-label">旅行伙伴
+              <div id="cast-mode" role="group" aria-label="点选新伙伴时">
+                <button id="cast-add" type="button" aria-pressed="true">加入队伍</button>
+                <button id="cast-swap" type="button" aria-pressed="false">原地换角</button>
+              </div>
+              <small id="cast-description" hidden>点选切换角色</small>
+            </div>
+            <div id="companion-picker" role="group" aria-label="内置角色"></div>
+            <div class="preview-controls">
+              <button id="invite-all" type="button" data-icon="actors">召集全员</button>
+              <button id="group-photo" type="button" data-icon="camera" class="accent">队伍合影</button>
+            </div>
+          </div>
           <input id="vrm-input" type="file" accept=".vrm,.glb,model/gltf-binary" hidden />
           <input id="add-vrm-input" type="file" accept=".vrm,.glb,model/gltf-binary" hidden />
           <div class="preview-controls">
@@ -123,7 +153,6 @@
           </div>
 
           <button id="place-character" class="wide accent" type="button" disabled style="margin-top:8px;">放置角色 / 锁定锚点</button>
-          <button id="restore-guide" class="wide non-ar-only" type="button" hidden>重新添加雪岚</button>
 
           <details><summary>本地动画 · VRMA</summary>
           <input id="vrma-input" type="file" accept=".vrma" hidden />
@@ -235,10 +264,19 @@
 
         <!-- TAB 3: SANDBOX (MAPS, ATMOSPHERE, WIND, BUILDER, TOYS, AUDIO) -->
         <div class="tab-pane pane-scroll non-ar-only" id="pane-sandbox" data-pane="sandbox" hidden>
+          <div class="section-label">旅行地图 <button id="stamp-count" type="button" aria-haspopup="dialog" title="打开旅行手账">印章 0 / 9</button></div>
+          <div id="map-gallery" role="group" aria-label="旅行目的地"></div>
+          <div id="map-description" aria-live="polite" class="preview-status"></div>
+          <div id="scenic-actions">
+            <div class="preview-controls">
+              <button id="stamp-stop" type="button" class="accent">前往打卡</button>
+              <button id="map-event" type="button" hidden></button>
+            </div>
+            <div class="travel-note"><span id="stop-name"></span> · 抵达后自动取景，印章保存在本机</div>
+          </div>
           <div class="section-label">场景与光照</div>
-          <label class="control-label" for="map-select">公园与主题地图</label>
+          <label class="control-label" for="map-select">快速选图</label>
           <select id="map-select"></select>
-          <div id="map-description" class="preview-status"></div>
           <label class="control-label" for="atmosphere-preset">昼夜 / 光照主题</label>
           <select id="atmosphere-preset">
             <option value="day">晴朗午后 · 自然阳光</option>
@@ -271,6 +309,7 @@
 
           </details>
           <details open><summary>互动玩具</summary>
+          <label class="check-row"><input id="show-balls" type="checkbox" checked /> 显示沙滩球</label>
           <div class="preview-controls">
             <button id="laser-toggle" type="button">逗猫激光笔 (L)</button>
             <button id="reset-balls" type="button">重置沙滩球</button>
@@ -347,6 +386,7 @@
         <div class="tab-pane pane-scroll non-ar-only" id="pane-studio" data-pane="studio" hidden>
           <div class="section-label">拍照与导出</div>
           <button id="enter-photo-mode" class="wide accent" type="button">进入拍照模式</button>
+          <button id="export-postcard" class="wide" type="button">保存旅行明信片</button>
           <div class="preview-controls">
             <button id="export-png" type="button">高清 PNG</button>
             <button id="export-transparent-png" type="button">透明立绘</button>
@@ -408,9 +448,12 @@
           <span id="depth-badge" class="badge muted">深度未知</span>
         </div>
         <div class="debug-heading">
-          <strong>碰撞胶囊</strong>
+          <label for="performance-mode">画质与性能</label>
           <span id="fps">-- FPS</span>
         </div>
+        <select id="performance-mode" aria-describedby="performance-status"></select>
+        <div class="preview-status" id="performance-status"></div>
+        <div class="debug-heading"><strong>碰撞胶囊</strong></div>
         <label>
           <span>半径 <output id="radius-value">0.22 m</output></span>
           <input id="capsule-radius" type="range" min="0.10" max="0.60" step="0.01" value="0.22" />
@@ -478,5 +521,12 @@
       <div id="loading" class="loading" hidden><span></span><b>正在载入模型…</b></div>
     </main>
 
+    <dialog id="journal" aria-label="旅行手账">
+      <canvas id="journal-page" width="1" height="1" role="img" aria-label="各地印章和风景"></canvas>
+      <div class="journal-actions">
+        <button id="journal-close" type="button">返回地图</button>
+        <button id="journal-save" type="button" class="primary">保存手账</button>
+      </div>
+    </dialog>
   </body>
 </html>

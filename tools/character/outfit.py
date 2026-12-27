@@ -143,7 +143,7 @@ class Atelier:
                     for u, v in [(sin(a)*r*.73, cos(a)*r)]], dye, bone, depth)
 
 
-def jacket(a):
+def underlayer(a):
     # Soft high-neck base layer. The tucked waist flares into the hip yoke.
     a.cut('Base • high neck', [
         (762, 139, 83, 0, -3), (803, 120, 81, 0, -1), (825, 105, 76, 0, 0),
@@ -158,6 +158,9 @@ def jacket(a):
                           (1328, 70, 64, 0, 5), (1363, 78, 68, 0, 8),
                           (1385, 70, 66, 0, 11)],
           MILK, lambda x,y,z: joint('neck','head',(y-1220)/88), n=20, shape=1)
+
+def jacket(a):
+    underlayer(a)
     # Seam layout from the open lapel to center back. The bottom edge is cut
     # diagonally towards a split at the tail, so it clears the legs in motion.
     pattern = [

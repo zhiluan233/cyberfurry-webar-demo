@@ -6,22 +6,34 @@ import { CharacterController } from '../../src/character-controller';
 import { IllustratedRenderer } from '../../src/illustrated-renderer';
 import { PoseController } from '../../src/pose-editor';
 import { THIRD_PERSON_LAYER } from '../../src/preview-camera';
+import { applyPortraitPose } from '../../src/portrait-poses';
+import { MAP_LIST } from '../../src/map-catalog';
+import { COMPANIONS } from '../../src/companions';
 
-const modes = { body: '全身', head: '头部', tilt: '俯仰', face: '表情', blink: '眨眼', pose: '动作', gear: '服装', arms: '肩部' };
+const modes = { body: '全身', head: '头部', tilt: '俯仰', face: '表情', blink: '眨眼', pose: '动作', gear: '服装', arms: '肩部', travel: '旅拍', icon: '头像' };
 const query = new URLSearchParams(location.search);
 const mode = Object.hasOwn(modes, query.get('view')) ? query.get('view') : 'body';
 const nav = document.querySelector('nav');
-const light = nav.querySelector('select');
+const light = nav.querySelector('#light');
+const model = nav.querySelector('#model');
+const compact = nav.querySelector('#compact');
+const companion = COMPANIONS.find(item => item.id === query.get('model')) ?? COMPANIONS[0];
+for (const item of COMPANIONS) model.add(new Option(item.name, item.id));
+model.value = companion.id;
+compact.checked = query.get('compact') === '1';
+document.title = document.querySelector('h1').textContent = companion.name + ' · 多视角检查';
 const page = document.querySelector('main');
 if ([...light.options].some(item => item.value === query.get('light'))) light.value = query.get('light');
-light.onchange = () => {
+model.onchange = compact.onchange = light.onchange = () => {
+  query.set('model', model.value);
+  query.set('compact', compact.checked ? '1' : '0');
   query.set('light', light.value);
   location.search = query;
 };
 for (const [id, name] of Object.entries(modes)) {
   const a = document.createElement('a');
   a.textContent = name;
-  a.href = '?' + new URLSearchParams({ view: id, light: light.value });
+  a.href = '?' + new URLSearchParams({ view: id, light: light.value, model: model.value, compact: compact.checked ? '1' : '0' });
   if (mode === id) a.setAttribute('aria-current', 'page');
   nav.insertBefore(a, light);
 }
@@ -39,9 +51,11 @@ async function render() {
   scene.background = new THREE.Color(light.value === 'night' ? 0x435171 : 0xdce5f1);
   scene.fog = null;
 
-  const portrait = ['head', 'tilt', 'face', 'blink'].includes(mode);
+  const icon = mode === 'icon';
+  if (icon) scene.background = null;
+  const portrait = icon || ['head', 'tilt', 'face', 'blink'].includes(mode);
   const close = portrait || mode === 'gear' || mode === 'arms';
-  const [w, h] = mode === 'blink' ? [800, 420] : close ? [800, 760] : [896, 1024];
+  const [w, h] = icon ? [384,384] : mode === 'blink' ? [800, 420] : close ? [800, 760] : [896, 1024];
   const camera = new THREE.PerspectiveCamera(close ? 22.5 : 30, w/h, 0.03, 95);
   camera.layers.enable(THIRD_PERSON_LAYER);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -52,11 +66,11 @@ async function render() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const art = new IllustratedRenderer(renderer);
   const config = await (await fetch('/config/character.json')).json();
-  const response = await fetch('/assets/models/yuki.vrm');
+  const response = await fetch('/assets/models/' + companion.id + (compact.checked ? '.mobile' : '') + '.vrm');
   if (!response.ok) throw new Error('VRM ' + response.status);
   // Keep the pose comparison independent of whichever VRMA files are deployed.
   const actor = new CharacterController(scene, { ...config, animations: {} }, console.warn);
-  await actor.loadFile(new File([await response.blob()], '雪岚.vrm'), 'guide');
+  await actor.loadFile(new File([await response.blob()], companion.name + '.vrm'), 'guide');
   const pose = new PoseController();
   actor.poseRestorer = () => pose.restore();
   actor.poseApplier = (...args) => pose.apply(...args);
@@ -71,7 +85,8 @@ async function render() {
 
   const head = actor.getRawBone('head');
   const tail = actor.getVisualRoot().getObjectByName('tail');
-  tail.rotation.y = -.74;
+  const [angle, swing] = companion.tail;
+  tail.rotation.y = angle;
   const rad = THREE.MathUtils.degToRad;
   function capture(yaw, pitch = 0, name = '', height = .85) {
     actor.root.updateMatrixWorld(true);
@@ -82,6 +97,20 @@ async function render() {
       const face = mode === 'face' || mode === 'blink';
       center.set(0, face ? .004 : .082, 0);
       distance = mode === 'blink' ? .65 : face ? 1.25 : mode === 'tilt' ? 1.9 : 1.64;
+      if (companion.id === 'luna' && !face) {
+        center.y = .155;
+        distance = 2.06;
+      } else if (companion.id === 'yan' && !face) {
+        center.y = .109;
+        distance = 1.96;
+      }
+      if (icon) {
+        center.y = .046;
+        distance = companion.id === 'yan' ? 1.88 : 1.65;
+      }
+    } else if (mode === 'travel') {
+      center.set(0,1.12,0);
+      distance = 2.55;
     } else if (mode === 'arms') {
       center.set(0, 1.13, 0);
       distance = 1.85;
@@ -108,7 +137,9 @@ async function render() {
     page.append(card);
   }
 
-  if (mode === 'tilt') {
+  if (icon) {
+    capture(companion.id === 'luna' || companion.id === 'natsu' ? -20 : 20, 3);
+  } else if (mode === 'tilt') {
     for (const pitch of [35, -25, 70, -55]) {
       // From below the tail fills the +120° camera. Inspect the opposite side.
       for (const yaw of [0, 55, pitch === -55 ? -120 : 120, 180]) capture(yaw, pitch);
@@ -137,6 +168,12 @@ async function render() {
     for (const [height, label] of [[1.085, '肩颈'], [.795, '衣摆'], [.245, '鞋靴']]) {
       for (const yaw of [0, 75, 180, -65]) capture(yaw, 0, label, height);
     }
+  } else if (mode === 'travel') {
+    for (const map of MAP_LIST) {
+      applyPortraitPose(pose, map.pose);
+      for (let i = 0; i < 32; ++i) tick();
+      for (const yaw of [0, -65, 65, 180]) capture(yaw, 0, map.short, 1.02);
+    }
   } else if (mode === 'pose' || mode === 'arms') {
     const shoulders = mode === 'arms';
     const poses = shoulders
@@ -157,7 +194,7 @@ async function render() {
     for (let yaw = 0; yaw < 360; yaw += 30) capture(yaw);
     if (mode === 'body') {
       for (const sign of [-1,1]) {
-        tail.rotation.set(0, -.74 + .19*sign, .08*sign);
+        tail.rotation.set(0, angle + swing*sign, .08*sign);
         for (const yaw of [65, -115]) capture(yaw, 15*sign, '摆尾');
       }
     }

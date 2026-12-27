@@ -38,6 +38,12 @@ const surfaceFinish = /* glsl */ `
   vec3 painted = outgoingLight + bounce * vec3(-0.08, -0.11, 0.14);
   painted += (0.013 + 0.036 * diffuseColor.rgb) * vec3(0.71, 0.51, 1.1);
   painted += edge * rim * rangeFade;
+  #ifdef ACTOR_FILL
+    // A soft key close to the lens keeps the face readable against bright
+    // evening skies. It follows the camera and costs no extra light passes.
+    float softKey = .38 + .62 * smoothstep(-.38, .92, dot(normal, vec3(-.39,.32,.86)));
+    painted += uActorFill * (diffuseColor.rgb * vec3(1.06,.97,.94) + .022) * softKey;
+  #endif
   #ifdef SNOW_FOX_PORTRAIT
     // Anchor the hair glint to the rest pose so it follows head turns and
     // scales with the rig. Break the band at the ridges of individual locks.
@@ -53,18 +59,26 @@ const surfaceFinish = /* glsl */ `
   #endif
   #ifdef PARK_LIGHT
     vec3 world = cameraPosition - vViewPosition * mat3(viewMatrix);
-    vec2 projected = world.xz - world.y * vec2(0.85, 0.41);
-    vec2 wind = vec2(0.00095, -0.00046) * uTime;
-    float shade = texture2D(uLightMap, projected * 0.068 + wind).r;
-    float leaves = texture2D(uLightMap, projected * 0.36 - wind * 1.25).r;
-    float canopy = smoothstep(0.31, 0.62, shade * 0.8 + leaves * 0.2);
-    float shafts = smoothstep(0.50, 0.59, shade * 0.62 + leaves * 0.38);
-    vec3 cool = vec3(0.64, 0.72, 0.89);
-    vec3 warm = vec3(1.10, 1.11, 1.01);
-    vec3 skyLight = mix(cool, warm, canopy) + vec3(.11, .082, .025) * shafts;
-    painted *= mix(vec3(1.0), skyLight, uDaylight);
-    vec3 local = world - uFeet;
-    float contactShade = exp(-8.0 * dot(local.xz, local.xz) - 12.0 * abs(local.y));
+    if (uDaylight > 0.) {
+      vec2 projected = world.xz - world.y * vec2(0.85, 0.41);
+      vec2 wind = vec2(0.00095, -0.00046) * uTime;
+      float shade = texture2D(uLightMap, projected * 0.068 + wind).r;
+      float leaves = texture2D(uLightMap, projected * 0.36 - wind * 1.25).r;
+      float canopy = smoothstep(0.31, 0.62, shade * 0.8 + leaves * 0.2);
+      float shafts = smoothstep(0.50, 0.59, shade * 0.62 + leaves * 0.38);
+      vec3 cool = vec3(0.64, 0.72, 0.89);
+      vec3 warm = vec3(1.10, 1.11, 1.01);
+      vec3 skyLight = mix(cool, warm, canopy) + vec3(.11, .082, .025) * shafts;
+      painted *= mix(vec3(1.0), skyLight, uDaylight);
+    }
+    // Find the nearest contact first. Overlapping shadows should never compound.
+    float nearest = 16.;
+    for (int i = 0; i < 4; i++) {
+      if (i >= uFootCount) break;
+      vec3 local = world - uFeet[i];
+      nearest = min(nearest, 8. * dot(local.xz, local.xz) + 12. * abs(local.y));
+    }
+    float contactShade = exp(-nearest);
     painted *= vec3(1.0) - vec3(0.49, 0.48, 0.36) * contactShade;
   #endif
   outgoingLight = mix(outgoingLight, painted, uIllustration);
@@ -106,11 +120,24 @@ function lightMap() {
 
 export class IllustrationMaterials {
   readonly amount = { value: 1 };
+  readonly actorFill = { value: 0 };
   readonly outdoor = {
     uTime: { value: 0 }, uLightMap: { value: lightMap() },
-    uFeet: { value: new THREE.Vector3() }, uDaylight: { value: 1 },
+    uFeet: { value: new Float32Array(12) }, uFootCount: { value: 0 }, uDaylight: { value: 1 },
   };
   private readonly prepared = new WeakSet<THREE.Material>();
+
+  /** The active actor gets the first spot when a scene contains more than four people. */
+  setContacts(active: THREE.Vector3 | null, slots: readonly { controller: { loaded: boolean; position: THREE.Vector3 } }[]) {
+    const data = this.outdoor.uFeet.value;
+    let count = 0;
+    if (active) active.toArray(data, count++ * 3);
+    for (const { controller } of slots) {
+      if (count >= 4) break;
+      if (controller.loaded && controller.position !== active) controller.position.toArray(data, count++ * 3);
+    }
+    this.outdoor.uFootCount.value = count;
+  }
 
   apply(root: THREE.Object3D, outdoor = false): void {
     root.traverse(node => {
@@ -120,25 +147,31 @@ export class IllustrationMaterials {
         this.prepared.add(mat);
         const original = mat.onBeforeCompile;
         const key = mat.customProgramCacheKey();
+        const ground = outdoor || mat.userData.rainDeck === true;
         const portrait = mat.userData.snowFoxPortrait === true;
+        const actor = !!node.userData.characterId;
         mat.onBeforeCompile = (shader, renderer) => {
           original.call(mat, shader, renderer);
           shader.uniforms.uIllustration = this.amount;
+          if (actor) {
+            shader.uniforms.uActorFill = this.actorFill;
+            shader.fragmentShader = '#define ACTOR_FILL\nuniform float uActorFill;\n' + shader.fragmentShader;
+          }
           if (portrait) {
             const rest = 'varying vec3 vRestPosition;\n';
             shader.vertexShader = rest + shader.vertexShader.replace('#include <begin_vertex>',
               '#include <begin_vertex>\nvRestPosition = position;');
             shader.fragmentShader = '#define SNOW_FOX_PORTRAIT\n' + rest + shader.fragmentShader;
           }
-          if (outdoor) {
+          if (ground) {
             Object.assign(shader.uniforms, this.outdoor);
-            shader.fragmentShader = '#define PARK_LIGHT\nuniform sampler2D uLightMap;\nuniform float uTime, uDaylight;\nuniform vec3 uFeet;\n' + shader.fragmentShader;
+            shader.fragmentShader = '#define PARK_LIGHT\nuniform sampler2D uLightMap;\nuniform float uTime, uDaylight;\nuniform int uFootCount; uniform vec3 uFeet[4];\n' + shader.fragmentShader;
           }
           shader.fragmentShader = shader.fragmentShader
             .replace('#include <lights_physical_pars_fragment>', 'uniform float uIllustration;\n' + lighting)
             .replace('#include <opaque_fragment>', surfaceFinish + '\n#include <opaque_fragment>');
         };
-        mat.customProgramCacheKey = () => key + (outdoor ? ':illustrated-outdoor' : ':illustrated') + (portrait ? ':portrait' : '');
+        mat.customProgramCacheKey = () => key + (ground ? ':illustrated-outdoor' : ':illustrated') + (portrait ? ':portrait' : '') + (actor ? ':actor' : '');
         mat.needsUpdate = true;
       }
     });
@@ -151,7 +184,7 @@ const composite = /* glsl */ `
   uniform sampler2D uScene, uDepth;
   uniform vec2 uPixel, uClip;
   uniform float uInk, uGlow, uAperture, uFocus, uExposure, uScale;
-  uniform bool uCutout;
+  uniform bool uCutout, uLean, uAntialias;
   varying vec2 vUv;
   float depthAt(vec2 uv) {
     float z = texture2D(uDepth, uv).x;
@@ -173,25 +206,49 @@ const composite = /* glsl */ `
 
   void main() {
     vec4 src = texture2D(uScene, vUv);
-    if (src.a < 0.001) { gl_FragColor = vec4(0.0); return; }
+    float contrast = fwidth(dot(src.rgb, vec3(0.21, 0.72, 0.07)));
+    if (uCutout && src.a < 0.001) { gl_FragColor = vec4(0.0); return; }
     float z = depthAt(vUv);
     vec2 px = uPixel * uScale;
     float blur = uAperture * smoothstep(0.20, 0.85, abs(uFocus / z - 1.0));
     if (z > uClip.y - 0.5) blur *= 0.15;
     vec3 color = uCutout ? src.rgb / src.a : src.rgb;
+    // Smooth subpixel eye lines and nearby hair on phones without a multisample target.
+    if (uAntialias && !uLean && !uCutout && z < 5.0 && contrast > 0.06) {
+      vec2 o = uPixel * 0.62;
+      vec3 local = texture2D(uScene, vUv + o).rgb + texture2D(uScene, vUv - o).rgb
+                 + texture2D(uScene, vUv + vec2(-o.x, o.y)).rgb
+                 + texture2D(uScene, vUv + vec2(o.x, -o.y)).rgb;
+      color = mix(color, local * .25, .36 * smoothstep(.06, .34, contrast));
+    }
     float ink = 0.0;
     if (z < 28.0) {
       float ex = edgePair(vec2(px.x, 0), z);
       float ey = edgePair(vec2(0, px.y), z);
       ink = max(ex, ey) * (1.0 - smoothstep(2.5, 13.0, z)) * uInk;
-      vec2 d = px * clamp(22.0 / z, 2.0, 10.0);
-      float ao = contact(d, z) + contact(-d, z) + contact(vec2(-d.x, d.y), z) + contact(vec2(d.x, -d.y), z);
-      color *= 1.0 - vec3(0.086, 0.094, 0.065) * ao;
+      // Bright translucent flames and glows have no depth of their own.
+      // Suppress the hidden outlines of the logs and rocks shining through them.
+      ink *= 1. - smoothstep(1.04, 1.42, max(max(color.r, color.g), color.b));
+      if (!uLean) {
+        vec2 d = px * clamp(22.0 / z, 2.0, 10.0);
+        float ao = contact(d, z) + contact(-d, z) + contact(vec2(-d.x, d.y), z) + contact(vec2(d.x, -d.y), z);
+        color *= 1.0 - vec3(0.086, 0.094, 0.065) * ao;
+      }
     }
     // Smaller mip levels supply a soft focus layer and broad highlight diffusion
     // without rendering the world again. Keep the original alpha at cutout edges.
-    vec4 soft = textureLod(uScene, vUv, 1.75 + log2(uScale));
-    vec4 wide = textureLod(uScene, vUv, 4.25 + log2(uScale));
+    vec4 soft, wide;
+    if (uLean) {
+      // Two bilinear pairs approximate diffusion without a per-frame mip chain.
+      vec2 d = px * vec2(1.5, .5);
+      vec2 e = vec2(-d.y, d.x);
+      soft = 0.25 * (texture2D(uScene, vUv + d) + texture2D(uScene, vUv - d)
+                   + texture2D(uScene, vUv + e) + texture2D(uScene, vUv - e));
+      wide = soft;
+    } else {
+      soft = textureLod(uScene, vUv, 1.75 + log2(uScale));
+      wide = textureLod(uScene, vUv, 4.25 + log2(uScale));
+    }
     vec3 light = wide.rgb * 0.6 + soft.rgb * 0.4;
     color = mix(color, uCutout ? soft.rgb / max(0.001, soft.a) : soft.rgb, blur);
     color = mix(color, color * vec3(0.22, 0.16, 0.25) + vec3(0.018, 0.01, 0.029), ink * (1.0 - blur));
@@ -220,7 +277,7 @@ export class IllustratedRenderer {
     uScene: { value: null as THREE.Texture | null }, uDepth: { value: null as THREE.DepthTexture | null },
     uPixel: { value: new THREE.Vector2() }, uClip: { value: new THREE.Vector2() },
     uScale: { value: 1 }, uExposure: { value: 1 }, uFocus: { value: 3 },
-    uCutout: { value: false },
+    uCutout: { value: false }, uLean: { value: false }, uAntialias: { value: false },
     uInk: { value: 0.75 }, uGlow: { value: 0.3 }, uAperture: { value: 0.42 },
   };
   private mode: 'illustrated' | 'light' | 'original' = 'illustrated';
@@ -254,6 +311,14 @@ export class IllustratedRenderer {
     this.uniforms.uAperture.value = aperture;
   }
 
+  setLean(lean: boolean) {
+    if (this.uniforms.uLean.value === lean) return;
+    this.uniforms.uLean.value = lean;
+    this.target.dispose();
+    this.target.texture.generateMipmaps = !lean;
+    this.target.texture.minFilter = lean ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
+  }
+
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, focus: THREE.Vector3): void {
     const renderer = this.renderer;
     if (renderer.xr.isPresenting || this.mode !== 'illustrated') {
@@ -264,13 +329,14 @@ export class IllustratedRenderer {
     const { x, y } = this.size;
     if (x < 1 || y < 1) return;
     // Avoid a multisampled half-float buffer on large or high-density displays.
-    const samples = x * y <= 2200000 && !this.coarsePointer.matches ? 4 : 0;
+    const samples = x * y <= 2200000 && !this.coarsePointer.matches && !this.uniforms.uLean.value ? 4 : 0;
     if (this.target.samples !== samples) {
       this.target.dispose();
       this.target.samples = samples;
     }
     this.target.setSize(x, y);
     this.uniforms.uPixel.value.set(1 / x, 1 / y);
+    this.uniforms.uAntialias.value = this.coarsePointer.matches;
     this.uniforms.uScale.value = Math.max(1, Math.min(2, renderer.getPixelRatio()));
     this.uniforms.uClip.value.set(camera.near, camera.far);
     this.uniforms.uFocus.value = Math.max(1.2, camera.position.distanceTo(focus));

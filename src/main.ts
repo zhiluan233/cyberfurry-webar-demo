@@ -2,8 +2,16 @@ import './style.css';
 import { setupHud } from './hud';
 import { icon } from './hud-icons';
 import { IllustratedRenderer } from './illustrated-renderer';
+import { Display, deviceBudget } from './display';
+import { COMPANIONS, createCompanionPicker, loadCompanionFile, portraitImage, type Companion } from './companions';
+import { staticCollisionWorld } from './collision-index';
+import { arrivalLayout, stageGroupPhoto } from './group-photo';
+import { createAtlas, createWaypoint, Passport, startScenicWalk } from './travel';
+import { setupJournal } from './journal';
+import { PhotoMoment } from './photo-moment';
+import { postcard } from './postcard';
 import * as THREE from 'three';
-import { CharacterController, type PreviewRigFactory, type ReactionKind } from './character-controller';
+import { CharacterController, requestAnimations, type PreviewRigFactory, type ReactionKind } from './character-controller';
 import { loadConfig } from './config';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -15,7 +23,9 @@ import {
 } from './locomotion';
 import type { NavigationMode } from './navigation';
 import { createNatureScene, type BenchSpot, type MovableItem, type SurfaceType } from './nature-scene';
-import { createThemedMap, MAP_LIST, type MapId, type ThemedMapResult } from './themed-maps';
+import { MAP_LIST, destination, landing, type MapId } from './map-catalog';
+import type { ThemedMapResult } from './themed-maps';
+import { MapCache } from './map-cache';
 import type { MovementMode } from './app-types';
 import { XREnvironment } from './xr-environment';
 import { endGizmoDrag } from './preview-controls';
@@ -48,6 +58,7 @@ interface CharacterSlot {
   gaitBeforeTerrain?: LocomotionStyle;
   prevY: number;
   rig?: PreviewRigFactory;
+  companion?: Companion;
   tail?: THREE.Object3D;
 }
 
@@ -107,7 +118,14 @@ function toast(message: string, error = false): void {
 
 async function bootstrap(): Promise<void> {
   const hud = setupHud();
+  const budget = deviceBudget();
+  loadingElement.hidden = false;
+  // Overlap the first avatar fetch with config, park textures and renderer setup.
+  const firstModel = loadCompanionFile(COMPANIONS[0], budget.compactModel).then(
+    file => ({ file }), error => ({ error }),
+  );
   const config = await loadConfig();
+  const firstAnimations = requestAnimations(config);
   const locomotionOptions = getAllLocomotionDefinitions(config.animations);
   const configuredClips = Object.keys(config.animations ?? {}).filter(key => config.animations[key]?.url);
   const findLocomotionDef = (id: LocomotionStyle) =>
@@ -121,13 +139,10 @@ async function bootstrap(): Promise<void> {
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !budget.mobile,
     alpha: true,
-    preserveDrawingBuffer: true,
-    powerPreference: 'high-performance',
+    powerPreference: budget.mobile ? 'default' : 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.setSize(innerWidth, innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -144,26 +159,45 @@ async function bootstrap(): Promise<void> {
   sunlight.castShadow = true;
   scene.add(sunlight);
 
-  // Maps: classic park + 4 lazy-loaded high-quality themed maps
+  // Keep the park for its training courses and load the remaining maps on demand.
   const nature = createNatureScene();
   scene.add(nature.group);
   nature.group.updateMatrixWorld(true);
-  const themedMaps = new Map<Exclude<MapId, 'park'>, ThemedMapResult>();
+  const mapCache = new MapCache(budget.mobile ? 1 : 3);
+  const themedMaps = mapCache.maps;
   let activeMapId: MapId = 'park';
+  const passport = new Passport();
+  const journal = element<HTMLDialogElement>('journal');
+  const waypoint = createWaypoint();
+  scene.add(waypoint.group);
+  let walk: ReturnType<typeof startScenicWalk> | null = null;
+  let syncAtlas: ReturnType<typeof createAtlas>;
+  let stampTimer = 0;
 
   const atmosphere = new AtmosphereController(scene, hemisphere, sunlight);
+  const display = new Display(budget, renderer, sunlight, art, atmosphere);
   const wind = new WindSystem(scene);
   const sound = new SoundEngine();
   const audioMouth = new AudioMouthDriver();
   const attachments = new AttachmentManager();
   const builder = new SandboxBuilder(scene);
   const balls = new BallToyManager(scene);
+  const showBalls = element<HTMLInputElement>('show-balls');
+  function setBalls(visible: boolean) {
+    showBalls.checked = visible;
+    balls.root.visible = visible && !renderer.xr.isPresenting && !groupPhoto;
+    if (!visible && gizmoSelection.kind === 'ball') {
+      gizmoSelection = { kind: 'character' };
+      updateGizmo();
+    }
+  }
   const laser = new LaserPointer(scene);
   const particles = new ParticlePool(scene);
   const theater = new PersonalityAndTheater();
   const minigames = new MiniGameManager(scene);
   const director = new DirectorTimeline();
   const studio = new PhotoStudioController();
+  const moment = new PhotoMoment(playMapEvent);
   const webcam = new WebcamTracker();
   const xrEnvironment = new XREnvironment(scene, config);
 
@@ -184,7 +218,11 @@ async function bootstrap(): Promise<void> {
   // Multi-character roster
   const slots: CharacterSlot[] = [];
   let activeSlotIndex = 0;
+  let groupPhoto: ReturnType<typeof stageGroupPhoto> | null = null;
+  let syncPicker: ReturnType<typeof createCompanionPicker>;
+  let swapCompanion = false;
   let cachedNonARColliders: THREE.Mesh[] = [];
+  let staticWorld: ReturnType<typeof staticCollisionWorld> | undefined;
   let collidersDirty = true;
 
   function activeThemedMap(): ThemedMapResult | null {
@@ -207,28 +245,66 @@ async function bootstrap(): Promise<void> {
   }
 
   function syncMapVisibility(): void {
+    budget.resetTiming();
+    renderer.shadowMap.needsUpdate = true;
     const presenting = renderer.xr.isPresenting;
     const hideMaps = presenting || atmosphere.isStudio || atmosphere.hasCustomMap;
     nature.group.visible = !hideMaps && activeMapId === 'park';
-    atmosphere.setParkSky(!hideMaps && activeMapId !== 'cyber-rooftop');
+    if (!hideMaps && activeMapId === 'cloud-teahouse' && atmosphere.preset === 'morning' && scene.fog instanceof THREE.FogExp2) {
+      scene.fog.density = .023;
+    }
+    atmosphere.setParkSky(!hideMaps && ['park','sakura-shrine','hero-sanctuary','forest-campsite'].includes(activeMapId));
     element('map-name').textContent = atmosphere.customMapName ?? (atmosphere.isStudio
       ? '摄影棚' : MAP_LIST.find(m => m.id === activeMapId)!.label);
     element('weather-icon').replaceChildren(icon(atmosphere.isNight ? 'moon' : atmosphere.isStudio ? 'camera' : 'sun'));
-    element<HTMLSelectElement>('map-select').value = activeMapId;
-    for (const [id, map] of themedMaps) {
-      map.group.visible = !hideMaps && activeMapId === id;
-    }
+    syncAtlas(activeMapId,hideMaps);
+    if (hideMaps) stopWalk();
+    if (!nature.group.visible) nature.group.removeFromParent();
+    else if (!nature.group.parent) scene.add(nature.group);
+    mapCache.activate(activeMapId,scene,hideMaps);
     markCollidersDirty();
   }
 
-  function switchMap(id: MapId): void {
+  let mapRequest = 0;
+  let pendingMap: MapId | null = null;
+
+  function showPendingMap(id: MapId | null) {
+    if (pendingMap === id) return;
+    pendingMap = id;
+    element('map-gallery').setAttribute('aria-busy', String(!!id));
+    element<HTMLButtonElement>('stamp-stop').disabled = !!id || !activeChar().loaded;
+    element<HTMLButtonElement>('map-event').disabled = !!id;
+    if (id) element('map-description').textContent = '正在载入' + destination(id).label + '…';
+    else syncAtlas(activeMapId, renderer.xr.isPresenting || atmosphere.hasCustomMap || atmosphere.isStudio);
+  }
+
+  function cancelMapRequest() {
+    mapRequest++;
+    showPendingMap(null);
+  }
+
+  async function switchMap(id: MapId) {
+    const request = ++mapRequest;
     if (id !== 'park' && !themedMaps.has(id)) {
-      const built = createThemedMap(id);
-      art.surfaces.apply(built.group, id !== 'cyber-rooftop');
-      scene.add(built.group);
-      themedMaps.set(id, built);
-    }
+      showPendingMap(id);
+      try {
+        const { createThemedMap } = await import('./themed-maps');
+        if (request !== mapRequest || renderer.xr.isPresenting || groupPhoto) return;
+        const built = createThemedMap(id, budget.mobile);
+        art.surfaces.apply(built.group, id !== 'cyber-rooftop');
+        mapCache.insert(id, built);
+      } catch (error) {
+        if (request !== mapRequest) return;
+        console.error('地图载入失败', error);
+        toast('地图载入失败，请检查网络并刷新页面', true);
+        return;
+      } finally {
+        if (request === mapRequest) showPendingMap(null);
+      }
+    } else showPendingMap(null);
+    stopWalk();
     activeMapId = id;
+    setBalls(id === 'park' || minigames.active === 'mini-soccer' || slots.some(slot => slot.interactMode === 'chase-ball'));
     tour = false;
     stationRunning = false;
     if (atmosphere.hasCustomMap) {
@@ -242,32 +318,38 @@ async function bootstrap(): Promise<void> {
     atmosphere.applyPreset(suggested, renderer.xr.isPresenting);
     sound.setAmbience(sound.ambienceEnabled, atmosphere.isNight);
     syncMapVisibility();
-    // Place characters cleanly on open ground of the new map
-    slots.forEach((s, i) => {
-      if (!s.controller.loaded) return;
-      const a = (i / Math.max(1, slots.length)) * Math.PI * 2;
-      const r = slots.length > 1 ? 1.5 : 0;
-      s.controller.place(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r + 1.2));
-    });
-    // Frame the active character and its surroundings together.
-    if (!previewCamera.firstPerson) {
-      camera.position.set(0, 1.52, slots.length > 1 ? 6.4 : 4.82);
-      const lookAtPt = new THREE.Vector3(0, 0.9, 1.2);
-      orbit.target.copy(lookAtPt);
-      camera.lookAt(lookAtPt);
-      camera.rotation.reorder('YXZ');
-      yaw = camera.rotation.y;
-      pitch = camera.rotation.x;
-      previewCamera.rebaseFollow(activeChar().position);
-    }
-    const info = MAP_LIST.find(m => m.id === id);
-    element('map-description').textContent = info?.description ?? '';
+    placeParty(id);
+    const info = destination(id);
     element('custom-map-status').textContent = `当前：${info?.label ?? '运动实验公园'}`;
     if (gizmoSelection.kind === 'map-item') {
       gizmoSelection = { kind: 'character' };
       updateGizmo();
     }
     toast(`已切换至：${info?.label ?? id}`);
+  }
+
+  function placeParty(id: MapId) {
+    const { x, z, groupZ, cameraX } = landing(id);
+    const party = slots.filter(s => s.controller.loaded);
+    const single = party.length <= 1;
+    const layout = arrivalLayout(party.map(s => s.controller.heightScale * config.character.visualHeightMeters),
+      party.indexOf(activeSlot()), camera.aspect, camera.fov);
+    const distance = Math.max(3.12, layout.distance * 1.1);
+    party.forEach(({ controller: actor }, i) => {
+      const point = layout.positions[i];
+      actor.cancelRoute();
+      actor.place(single ? new THREE.Vector3(x,0,z) : new THREE.Vector3(point.x,0,point.z + groupZ));
+      if (actor.frozen || simulationPaused) actor.position.y = 0;
+      if (actor.mode === 'manual') actor.root.rotation.y = single ? 0 : -Math.atan2(point.x, distance - point.z) * .68;
+    });
+    if (previewCamera.firstPerson) return;
+    orbit.target.set(single ? x : 0, layout.targetY * 1.21, single ? z : groupZ);
+    camera.position.copy(orbit.target).add(new THREE.Vector3(single ? cameraX : 0, single ? .57 : layout.lift, distance));
+    camera.lookAt(orbit.target);
+    camera.rotation.reorder('YXZ');
+    yaw = camera.rotation.y;
+    pitch = camera.rotation.x;
+    previewCamera.rebaseFollow(activeChar().position);
   }
 
   function createSlot(initialName = '角色'): CharacterSlot {
@@ -320,6 +402,7 @@ async function bootstrap(): Promise<void> {
         ? atmosphere.studioColliders
         : activeThemedMap()?.colliders ?? nature.colliders;
     cachedNonARColliders = [...base, ...builder.colliders];
+    staticWorld = atmosphere.hasCustomMap ? undefined : staticCollisionWorld(cachedNonARColliders);
     return cachedNonARColliders;
   }
 
@@ -341,14 +424,16 @@ async function bootstrap(): Promise<void> {
   }
 
   const guide = createSlot('角色 1');
-  let bundledModel: File | undefined;
-  loadingElement.hidden = false;
+  async function loadSlot(slot: CharacterSlot, file: File, companion?: Companion, pending?: ReturnType<typeof requestAnimations>) {
+    await slot.controller.loadFile(file, companion ? 'guide' : 'local', pending);
+    slot.companion = companion;
+    slot.rig = undefined;
+    slot.tail = companion ? slot.controller.getVisualRoot()?.getObjectByName('tail') : undefined;
+  }
   try {
-    const response = await fetch('./assets/models/yuki.vrm');
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    bundledModel = new File([await response.blob()], '雪岚.vrm', { type: 'model/gltf-binary' });
-    await guide.controller.loadFile(bundledModel, 'guide');
-    guide.tail = guide.controller.getVisualRoot()?.getObjectByName('tail');
+    const result = await firstModel;
+    if ('error' in result) throw result.error;
+    await loadSlot(guide, result.file, COMPANIONS[0], firstAnimations);
     guide.controller.place(new THREE.Vector3());
     guide.controller.root.rotation.y = -0.28;
   } catch (error) {
@@ -376,6 +461,7 @@ async function bootstrap(): Promise<void> {
       s.controller.useDemoCharacter(createDemoCharacter);
       s.controller.displayName = `关节测试 ${activeSlotIndex + 1}`;
       s.rig = createDemoCharacter;
+      s.companion = undefined;
       s.tail = undefined;
       s.controller.place(new THREE.Vector3(activeSlotIndex * 1.4, 0, 0));
       tour = false; stationRunning = false;
@@ -482,7 +568,7 @@ async function bootstrap(): Promise<void> {
       camera: renderer.xr.isPresenting ? renderer.xr.getCamera() : camera,
       benches: currentBenches(),
       getBallPositions: () => balls.balls.map(b => b.mesh.position),
-      resetBalls: () => balls.resetBalls(),
+      resetBalls: () => { setBalls(true); balls.resetBalls(); },
       applyPose: (charId, poseId) => {
         const s = slots.find(item => item.controller.id === charId);
         if (s) s.pose.applyPreset(poseId);
@@ -509,37 +595,47 @@ async function bootstrap(): Promise<void> {
   addEventListener('keydown', unlockOnce, { passive: true });
 
   renderer.setAnimationLoop((time, frame) => {
-    timer.update();
-    const delta = Math.min(timer.getDelta(), 0.05);
-    elapsedTime += delta;
+    if (!display.begin(time, studio.recording)) return;
+    timer.update(time);
+    if (journal.open && !studio.recording && !renderer.xr.isPresenting) return;
+    const frameSeconds = timer.getDelta();
+    const delta = Math.min(frameSeconds, 0.05);
     const presenting = renderer.xr.isPresenting;
     const current = activeChar();
 
-    if (!presenting && !followCamera.checked && !previewCamera.firstPerson && studio.cinematicMode === 'off') {
+    if (!presenting && !groupPhoto && !followCamera.checked && !previewCamera.firstPerson && studio.cinematicMode === 'off') {
       updateFreeCamera(delta);
     }
 
+    if (!presenting && studio.photoMode && moment.frozen) {
+      if (moment.needsRender(camera) || studio.recording) {
+        art.render(scene, camera, current.getHeadWorldPosition(scratchHead));
+      }
+      return;
+    }
+    display.observe(frameSeconds, studio.recording);
+    elapsedTime += delta;
     const activeCamera = presenting ? renderer.xr.getCamera() : camera;
     const worldMeshes = presenting ? xrEnvironment.colliders : getNonARColliders();
-    xrEnvironment.update(time, frame, xrReferenceSpace, activeCamera, hitTestSource, worldMeshes);
-
     const aiming = presenting || (!studio.photoMode && (hud.aiming() || current.mode === 'follow-cursor'));
+    if (aiming) xrEnvironment.update(time, frame, xrReferenceSpace, activeCamera, hitTestSource, worldMeshes);
     document.body.classList.toggle('aiming', aiming);
     xrEnvironment.cursorObject.visible &&= aiming;
     xrEnvironment.anchorMarker.visible &&= !studio.photoMode;
-    const cinematicScale = !presenting ? studio.updateCinematic(delta, camera, current) : 1;
+    const cinematicScale = !presenting && !groupPhoto ? studio.updateCinematic(delta, camera, current) : 1;
     const simulationDelta = presenting
       ? delta
       : simulationPaused
         ? 0
         : delta * Number(simulationSpeed.value) * cinematicScale;
 
+    const chars = allChars();
     if (!presenting) {
       wind.update(delta);
       const ambientWind = wind.getEffectiveAmbientStrength(elapsedTime);
       if (nature.group.visible) {
         nature.updateEnvironment(elapsedTime, delta, ambientWind, wind.directionRad, atmosphere.isNight);
-      } else {
+      } else if (activeThemedMap()?.group.visible) {
         activeThemedMap()?.update(elapsedTime, delta, ambientWind, atmosphere.isNight);
       }
       sound.updateAmbience(delta, atmosphere.isNight, ambientWind);
@@ -549,9 +645,9 @@ async function bootstrap(): Promise<void> {
 
       // Photo Mode unique per-personality lens reactions
       theater.updatePhotoModeReactions(
-        studio.photoMode,
+        studio.photoMode && !groupPhoto,
         delta,
-        allChars(),
+        chars,
         camera,
         charId => slots.find(s => s.controller.id === charId)?.pose.state.preset ?? 'none',
         (charId, preset) => {
@@ -560,14 +656,14 @@ async function bootstrap(): Promise<void> {
         },
       );
 
-      if (simulationDelta > 0) {
+      if (simulationDelta > 0 && !groupPhoto) {
         balls.update(
           simulationDelta,
           slots.filter(s => s.controller.loaded).map(s => ({ position: s.controller.position, radius: s.controller.capsuleRadius })),
           pos => { sound.playKick(); particles.emitDust(pos); },
         );
 
-        minigames.update(simulationDelta, elapsedTime, getMiniGameContext(), miniGameCallbacks);
+        if (minigames.active !== 'none') minigames.update(simulationDelta, elapsedTime, getMiniGameContext(), miniGameCallbacks);
         director.update(
           simulationDelta,
           (charId, poseId) => {
@@ -582,7 +678,7 @@ async function bootstrap(): Promise<void> {
         );
         theater.update(
           simulationDelta,
-          allChars(),
+          chars,
           camera.position,
           currentBenches(),
           pos => balls.getNearestBall(pos),
@@ -599,9 +695,8 @@ async function bootstrap(): Promise<void> {
     }
 
     // Update characters
-    const chars = allChars();
-    if (simulationDelta > 0) {
-      const worldObj = { meshes: worldMeshes };
+    if (simulationDelta > 0 || groupPhoto) {
+      const worldObj = !presenting && !gizmo.dragging && staticWorld ? staticWorld : { meshes: worldMeshes };
       for (let i = 0; i < slots.length; i += 1) {
         const slot = slots[i];
         const char = slot.controller;
@@ -613,7 +708,7 @@ async function bootstrap(): Promise<void> {
         }
 
         // Smart terrain auto-gait in classic park
-        if (!presenting && smartAutoGait.checked && nature.group.visible && !stationRunning && minigames.active === 'none' && !director.playing && !char.sitting && !studio.photoMode) {
+        if (!presenting && !walk && smartAutoGait.checked && nature.group.visible && !stationRunning && minigames.active === 'none' && !director.playing && !char.sitting && !studio.photoMode) {
           const suggested = nature.getSuggestedGait(char.position, slot.prevY);
           if (suggested) {
             if (char.locomotionStyle !== suggested) {
@@ -630,11 +725,11 @@ async function bootstrap(): Promise<void> {
 
         slot.prevY = char.position.y;
         const cursorForChar = i === activeSlotIndex && xrEnvironment.cursor.valid ? xrEnvironment.cursor.position : null;
-        char.update(simulationDelta, activeCamera, cursorForChar, worldObj, presenting ? undefined : previewCamera.observerPosition);
+        char.update(groupPhoto ? delta : simulationDelta, activeCamera, cursorForChar, worldObj, presenting ? undefined : previewCamera.observerPosition, !!groupPhoto);
       }
 
       // Soft horizontal separation between characters
-      if (!presenting && slots.length > 1) {
+      if (!presenting && !groupPhoto && slots.length > 1) {
         for (let a = 0; a < slots.length; a += 1) {
           const ca = slots[a].controller;
           if (!ca.loaded || ca.manipulating || ca.sitting) continue;
@@ -659,6 +754,8 @@ async function bootstrap(): Promise<void> {
         }
       }
     }
+
+    updateWalk(simulationDelta);
 
     // Visual life: auto-blink, VRM LookAt, SpringBone wind, lip-sync, webcam
     for (let i = 0; i < slots.length; i += 1) {
@@ -686,7 +783,7 @@ async function bootstrap(): Promise<void> {
       char.updateVisualLife(delta, {
         lookTarget,
         windForce,
-        autoBlink: !isWebcamTarget,
+        autoBlink: !isWebcamTarget && !groupPhoto,
         headOverride: isWebcamTarget ? { yaw: webcam.frame.headYaw, pitch: webcam.frame.headPitch, roll: webcam.frame.headRoll } : null,
         webcamExpressions: isWebcamTarget ? webcam.frame.expressions : null,
       });
@@ -702,7 +799,8 @@ async function bootstrap(): Promise<void> {
       }
       const tail = slots[i].tail;
       if (tail && simulationDelta > 0) {
-        tail.rotation.y = -0.74 + 0.19 * Math.sin(elapsedTime * 2.25 + i);
+        const [angle, swing, speed] = slots[i].companion!.tail;
+        tail.rotation.y = angle + swing * Math.sin(elapsedTime * speed + i);
         tail.rotation.z = 0.08 * Math.sin(elapsedTime * 3.4 + i);
       }
     }
@@ -715,34 +813,47 @@ async function bootstrap(): Promise<void> {
       selectionRing.scale.setScalar(current.heightScale * pulse);
     }
 
-    updateTour(simulationDelta);
+    if (!groupPhoto) updateTour(simulationDelta);
     if (!presenting && previewCamera.firstPerson) updateFirstPersonCamera();
-    if (!presenting && followCamera.checked && !previewCamera.firstPerson && studio.cinematicMode === 'off' && current.loaded) {
+    if (!presenting && !groupPhoto && followCamera.checked && !previewCamera.firstPerson && studio.cinematicMode === 'off' && current.loaded) {
       if (!gizmo.dragging) previewCamera.follow(current.position, orbit.target);
     } else if (!previewCamera.firstPerson) {
       previewCamera.rebaseFollow(current.position);
     }
 
+    art.surfaces.actorFill.value = presenting ? 0 : atmosphere.isNight ? .275 : atmosphere.preset === 'sunset' ? .205 : atmosphere.preset === 'morning' ? .16 : 0;
     if (!presenting) {
       atmosphere.updateShadowFollow(current.loaded ? current.position : camera.position, camera.position, elapsedTime);
       const outdoor = art.surfaces.outdoor;
       outdoor.uTime.value = elapsedTime;
       outdoor.uDaylight.value = atmosphere.isNight ? 0 : atmosphere.preset === 'day' ? 1 : 0.6;
-      if (current.loaded) outdoor.uFeet.value.copy(current.position);
-      else outdoor.uFeet.value.set(0, -20, 0);
+      art.surfaces.setContacts(current.loaded ? current.position : null, slots);
       updateBubbleOverlay();
     }
 
     pathRefresh += delta;
     if (pathRefresh > 0.15) {
       pathRefresh = 0;
-      pathLine.geometry.dispose();
-      pathLine.geometry = new THREE.BufferGeometry().setFromPoints([current.position, ...current.navigator.path].map(p => p.clone().add(new THREE.Vector3(0, 0.045, 0))));
       pathLine.visible = !presenting && !studio.photoMode && current.navigator.path.length > 0 && current.navigationMode === 'pathfinding';
+      if (pathLine.visible) {
+        const nodes = current.navigator.path;
+        if (!pathLine.geometry.attributes.position || pathLine.geometry.attributes.position.count < nodes.length + 1) {
+          pathLine.geometry.dispose();
+          pathLine.geometry = new THREE.BufferGeometry();
+          pathLine.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array((nodes.length + 1) * 3), 3));
+        }
+        const attr = pathLine.geometry.attributes.position;
+        for (let i = 0; i <= nodes.length; i++) {
+          const p = i ? nodes[i - 1] : current.position;
+          attr.setXYZ(i, p.x, p.y + .045, p.z);
+        }
+        attr.needsUpdate = true;
+        pathLine.geometry.setDrawRange(0, nodes.length + 1);
+      }
     }
 
     art.render(scene, camera, current.getHeadWorldPosition(scratchHead));
-    updateRuntimeStats(delta);
+    updateRuntimeStats(frameSeconds);
   });
 
   function applyInteractMode(slot: CharacterSlot, index: number): void {
@@ -791,6 +902,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function updateBubbleOverlay(): void {
+    if (!theater.bubbles.size && !bubbleDomMap.size) return;
     const activeIds = new Set<string>();
     for (const [charId, msg] of theater.bubbles) {
       const char = slots.find(s => s.controller.id === charId)?.controller;
@@ -833,7 +945,8 @@ async function bootstrap(): Promise<void> {
     syncOrbitControls();
     element('actor-name').textContent = activeChar().displayName;
     document.body.classList.toggle('no-actor', !activeChar().loaded);
-    element('portrait').replaceChildren(icon(activeSlot().tail ? 'actors' : 'paw'));
+    const companion = activeSlot().companion;
+    element('portrait').replaceChildren(companion ? portraitImage(companion) : icon('paw'));
     renderRoster();
     updateModelControls();
     updatePreviewControls();
@@ -859,7 +972,17 @@ async function bootstrap(): Promise<void> {
 
   function renderRoster(): void {
     const container = element('character-roster');
-    element('restore-guide').hidden = !bundledModel || slots.some(s => s.tail);
+    const party = new Set(slots.flatMap(s => s.companion ? [s.companion] : []));
+    const canSwap = !!activeSlot().companion && party.size < COMPANIONS.length;
+    element('cast-mode').hidden = !canSwap;
+    element('cast-description').hidden = canSwap;
+    element('cast-description').textContent = party.size === COMPANIONS.length ? '点选切换角色' : '点选加入或切换';
+    element('cast-add').setAttribute('aria-pressed', String(!swapCompanion));
+    element('cast-swap').setAttribute('aria-pressed', String(swapCompanion));
+    syncPicker(party, activeSlot().companion, canSwap && swapCompanion);
+    element<HTMLButtonElement>('invite-all').disabled = party.size === COMPANIONS.length;
+    element<HTMLButtonElement>('stamp-stop').disabled = !!pendingMap || !activeChar().loaded;
+    element<HTMLButtonElement>('group-photo').disabled = !slots.some(s => s.controller.loaded);
     container.replaceChildren();
     slots.forEach((slot, idx) => {
       const btn = document.createElement('button');
@@ -881,6 +1004,7 @@ async function bootstrap(): Promise<void> {
 
   function selectCharacterIndex(index: number, attachGizmoIfEnabled = true): void {
     if (index < 0 || index >= slots.length) return;
+    stopWalk();
     finishInteraction();
     if (previewCamera.firstPerson) setFirstPerson(false);
     activeSlotIndex = index;
@@ -930,7 +1054,12 @@ async function bootstrap(): Promise<void> {
     for (const item of PERSONALITIES) personalitySelect.add(new Option(item.label, item.id));
     updateBehaviorDescription(); updateStyleDescription(); updateStationDescription();
 
-    navSelect.addEventListener('change', () => activeChar().setNavigationMode(navSelect.value as NavigationMode));
+    navSelect.addEventListener('change', () => {
+      const mode = navSelect.value as NavigationMode;
+      stopWalk();
+      activeChar().setNavigationMode(mode);
+      navSelect.value = mode;
+    });
     styleSelect.addEventListener('change', () => {
       const s = activeSlot();
       s.gaitBeforeTerrain = undefined;
@@ -959,12 +1088,12 @@ async function bootstrap(): Promise<void> {
     });
     stationSelect.addEventListener('change', updateStationDescription);
     element('start-station').addEventListener('click', () => {
-      if (activeMapId !== 'park') switchMap('park');
+      if (activeMapId !== 'park' || pendingMap || atmosphere.hasCustomMap || atmosphere.isStudio) void switchMap('park');
       tour = false;
       startStation();
     });
     element('tour-stations').addEventListener('click', () => {
-      if (activeMapId !== 'park') switchMap('park');
+      if (activeMapId !== 'park' || pendingMap || atmosphere.hasCustomMap || atmosphere.isStudio) void switchMap('park');
       tour = !tour;
       if (tour) startStation(); else { stationRunning = false; activeChar().setMode('manual', null); }
     });
@@ -1072,7 +1201,7 @@ async function bootstrap(): Promise<void> {
       if (gizmo.enabled && gizmo.axis) orbit.enabled = false;
     }, true);
     canvas.addEventListener('pointerup', event => {
-      if (renderer.xr.isPresenting || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
+      if (studio.photoMode || renderer.xr.isPresenting || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
       if (Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) < 7) {
         handleSceneClick(event);
       }
@@ -1087,7 +1216,7 @@ async function bootstrap(): Promise<void> {
     document.addEventListener('visibilitychange', () => { if (document.hidden) finishInteraction(); });
     canvas.addEventListener('dblclick', event => {
       const c = activeChar();
-      if (!c.loaded || renderer.xr.isPresenting || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
+      if (studio.photoMode || !c.loaded || renderer.xr.isPresenting || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
       const rect = canvas.getBoundingClientRect();
       clickRaycaster.setFromCamera(
         scratchPointerNdc.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1),
@@ -1186,7 +1315,7 @@ async function bootstrap(): Promise<void> {
     // 5. Click on ANY Map Element (bench, tree, planter, torii, neon sign, campfire, pillar, crystal...)
     const mapRoot = activeThemedMap()?.group ?? nature.group;
     if (mapRoot.visible) {
-      const mapHit = clickRaycaster.intersectObjects(mapRoot.children, true).find(hit => hit.object instanceof THREE.Mesh);
+      const mapHit = clickRaycaster.intersectObjects(mapRoot.children, true).find(hit => hit.object.visible && hit.object instanceof THREE.Mesh);
       if (mapHit) {
         const movableId = mapHit.object.userData.movableId as string | undefined;
         const benchId = mapHit.object.userData.benchId as string | undefined;
@@ -1212,12 +1341,232 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  function arrangePhoto(scenic: boolean) {
+    if (renderer.xr.isPresenting || groupPhoto) return;
+    finishInteraction();
+    setFirstPerson(false);
+    const solo = slots.length === 1 && scenic;
+    const center = solo || atmosphere.hasCustomMap ? activeChar().position.clone() : new THREE.Vector3(0,0,landing(activeMapId).groupZ);
+    const facing = solo ? Math.atan2(center.x, 13 + center.z) : 0;
+    groupPhoto = stageGroupPhoto(slots, camera, orbit.target, center, scenic ? facing : undefined,
+      scenic ? destination(activeMapId).pose : undefined);
+    togglePhotoMode(true);
+  }
+
+  function stopWalk() {
+    if (!walk) return;
+    walk.end();
+    walk = null;
+    waypoint.group.visible = false;
+    element('walk-progress').hidden = true;
+    navSelect.value = activeChar().navigationMode;
+    pathLine.visible = false;
+  }
+
+  function beginWalk() {
+    const actor = activeChar();
+    if (!actor.loaded || renderer.xr.isPresenting || atmosphere.isStudio || atmosphere.hasCustomMap) return;
+    if (actor.frozen || simulationPaused || actor.config.character.moveSpeedMetersPerSecond <= 0) {
+      toast('请先恢复演示并设置移动速度', true);
+      return;
+    }
+    if (director.playing || minigames.active !== 'none') {
+      toast('请先结束当前演出或小游戏再打卡', true);
+      return;
+    }
+    stopWalk();
+    hud.close();
+    toastElement.classList.remove('show');
+    finishInteraction();
+    setFirstPerson(false);
+    stationRunning = tour = false;
+    studio.cinematicMode = 'off';
+    element<HTMLSelectElement>('cinematic-camera').value = 'off';
+    walk = startScenicWalk(actor, activeMapId);
+    const info = destination(activeMapId);
+    element('walk-progress').hidden = false;
+    element('walk-title').textContent = '前往 · ' + info.stamp;
+    followCamera.checked = true;
+    syncAllUI();
+    // Look over one shoulder, with the destination ahead even on a portrait screen.
+    const back = actor.position.clone().sub(walk.point).setY(0);
+    if (back.lengthSq() < .01) back.set(0, 0, 1);
+    back.normalize();
+    const right = new THREE.Vector3(back.z, 0, -back.x);
+    const scale = actor.heightScale;
+    orbit.target.copy(actor.position).addScaledVector(back, -.57 * scale).addScaledVector(right, .23 * scale);
+    orbit.target.y += .85 * scale;
+    camera.position.copy(actor.position).addScaledVector(back, 3.45 * scale).addScaledVector(right, .68 * scale);
+    camera.position.y += 2.54 * scale;
+    camera.lookAt(orbit.target);
+    camera.rotation.reorder('YXZ');
+    yaw = camera.rotation.y;
+    pitch = camera.rotation.x;
+    previewCamera.rebaseFollow(actor.position);
+  }
+
+  function playMapEvent() {
+    if (activeMapId === 'park') {
+      const center = groupPhoto ? orbit.target.clone().setY(0) : activeChar().position;
+      nature.celebrate(center);
+    } else activeThemedMap()?.celebrate?.();
+  }
+
+  function arrival(guided: boolean) {
+    const fresh = passport.collect(activeMapId);
+    syncAtlas(activeMapId, false);
+    const map = destination(activeMapId);
+    const message = (fresh ? '收集' : '重游') + '「' + map.stamp + '」  ' + passport.size + ' / ' + MAP_LIST.length;
+    if (!guided) {
+      playMapEvent();
+      toast(message);
+      return;
+    }
+    const actor = activeChar();
+    actor.root.rotation.y = Math.atan2(camera.position.x - actor.position.x, camera.position.z - actor.position.z);
+    arrangePhoto(true);
+    playMapEvent();
+    const notice = element('stamp-earned');
+    notice.style.setProperty('--stamp', map.color);
+    notice.textContent = fresh && passport.size === MAP_LIST.length ? '九枚印章集齐 · 环游纪念' : message;
+    notice.hidden = false;
+    window.clearTimeout(stampTimer);
+    stampTimer = window.setTimeout(() => { notice.hidden = true; }, 3400);
+  }
+
+  function updateWalk(delta: number) {
+    const actor = activeChar();
+    if (!actor.loaded || renderer.xr.isPresenting || studio.photoMode || atmosphere.isStudio || atmosphere.hasCustomMap) {
+      stopWalk();
+      return;
+    }
+    if (!walk) {
+      if (passport.has(activeMapId) || !actor.grounded || actor.manipulating || stationRunning || director.playing || minigames.active !== 'none') return;
+      const [x,z] = destination(activeMapId).spot;
+      if (Math.abs(actor.position.y) < .25 && Math.hypot(actor.position.x-x, actor.position.z-z) < .43) arrival(false);
+      return;
+    }
+    if (walk.actor !== actor || walk.id !== activeMapId || director.playing || minigames.active !== 'none') {
+      stopWalk();
+      return;
+    }
+    const status = walk.step(delta);
+    if (status !== 'moving') {
+      stopWalk();
+      if (status === 'arrived') arrival(true);
+      else if (status === 'blocked') toast('前方受阻，请移开障碍物或靠近打卡点后重试', true);
+      return;
+    }
+    waypoint.update(walk.point, elapsedTime);
+    const meters = walk.distance.toFixed(1) + ' m';
+    const label = element('walk-distance');
+    if (label.textContent !== meters) label.textContent = meters;
+  }
+
+
+  function togglePhotoMode(force?: boolean) {
+    const next = force ?? !studio.photoMode;
+    cancelMapRequest();
+    stopWalk();
+    element('stamp-earned').hidden = true;
+    if (!next && groupPhoto) {
+      groupPhoto.restore();
+      groupPhoto = null;
+      setBalls(showBalls.checked);
+      camera.rotation.reorder('YXZ');
+      yaw = camera.rotation.y;
+      pitch = camera.rotation.x;
+      previewCamera.rebaseFollow(activeChar().position);
+    }
+    moment.reset(next && !atmosphere.isStudio && !atmosphere.hasCustomMap ? destination(activeMapId).event : undefined);
+    studio.setPhotoMode(next);
+    element('photo-exit-bar').hidden = !next;
+    element('shuffle-group-pose').hidden = !groupPhoto;
+    if (next) {
+      hud.close();
+      toastElement.classList.remove('show');
+      if (groupPhoto) balls.root.visible = false;
+    }
+    updateGizmo();
+    syncOrbitControls();
+  }
+
   function setupNonARSandboxInterface(): void {
     // Roster actions
     addVRMButton.addEventListener('click', () => addVrmInput.click());
-    element('restore-guide').addEventListener('click', () => {
-      if (bundledModel) void addActor(bundledModel);
+    for (const id of ['cast-add', 'cast-swap']) {
+      element(id).addEventListener('click', () => {
+        swapCompanion = id === 'cast-swap';
+        renderRoster();
+      });
+    }
+    syncPicker = createCompanionPicker(element('companion-picker'), actor => {
+      const index = slots.findIndex(s => s.companion === actor);
+      if (index === -1 && swapCompanion && activeSlot().companion) void swapActor(actor);
+      else if (index === -1) void invite([actor]);
+      else {
+        if (activeSlot().companion !== actor) selectCharacterIndex(index);
+        focusCharacter();
+      }
     });
+    element('invite-all').addEventListener('click', () => {
+      void invite(COMPANIONS.filter(actor => !slots.some(s => s.companion === actor)));
+    });
+
+    async function swapActor(actor: Companion) {
+      const slot = activeSlot();
+      if (!slot.companion || !loadingElement.hidden || renderer.xr.isPresenting) return;
+      stopWalk();
+      finishInteraction();
+      setFirstPerson(false);
+      loadingElement.querySelector('b')!.textContent = '正在换成' + actor.name + '…';
+      loadingElement.hidden = false;
+      try {
+        const file = await loadCompanionFile(actor, budget.compactModel);
+        // Preserve the controller, world transform, party membership, pose and props.
+        const oldStyle = slot.controller.locomotionStyle;
+        slot.pose.restore();
+        attachments.detachAll(slot.controller.id);
+        try {
+          await loadSlot(slot, file, actor);
+          slot.controller.setLocomotion(oldStyle);
+        } finally {
+          attachments.rebindAll(slot.controller);
+        }
+        displayedExpressions = undefined;
+        toast('已换成' + actor.role + ' · ' + actor.name);
+      } catch (error) {
+        console.warn('换角失败', actor.name, error);
+        toast('未能载入' + actor.name + '，请稍后重试', true);
+      } finally {
+        loadingElement.hidden = true;
+        syncAllUI();
+      }
+    }
+
+    async function invite(missing: Companion[]) {
+      if (!missing.length || !loadingElement.hidden || renderer.xr.isPresenting) return;
+      stopWalk();
+      loadingElement.hidden = false;
+      const failed: string[] = [];
+      const assemble = missing.length > 1 && slots.length === 1 && !!activeSlot().companion &&
+        !atmosphere.hasCustomMap && !atmosphere.isStudio && !stationRunning && !director.playing &&
+        !activeChar().sitting && minigames.active === 'none' && activeChar().position.length() < 2;
+      // Decode sequentially so several large VRMs never compete for peak memory on mobile.
+      for (const actor of missing) {
+        loadingElement.querySelector('b')!.textContent = '正在邀请' + actor.role + ' · ' + actor.name + '…';
+        try {
+          await addActor(await loadCompanionFile(actor, budget.compactModel), actor);
+        } catch (error) {
+          console.warn('内置角色载入失败', actor.name, error);
+          failed.push(actor.name);
+        }
+      }
+      loadingElement.hidden = true;
+      if (assemble && slots.length > 1) placeParty(activeMapId);
+      if (failed.length) toast('未能载入 ' + failed.join('、') + '，可点头像重试', true);
+      else if (missing.length > 1) toast('伙伴集合完毕，点击「队伍合影」一起拍照');
+    }
     element('welcome-import').addEventListener('click', () => vrmInput.click());
     element('quick-import').addEventListener('click', () => {
       if (renderer.xr.isPresenting) vrmInput.click();
@@ -1248,22 +1597,20 @@ async function bootstrap(): Promise<void> {
       void addActor(files[0]);
     });
 
-    async function addActor(file: File) {
+    async function addActor(file: File, companion?: Companion) {
       const reuse = slots.length === 1 && !activeChar().loaded;
       const slot = reuse ? activeSlot() : createSlot();
       loadingElement.hidden = false;
-      loadingElement.querySelector('b')!.textContent = '正在导入新角色…';
+      if (!companion) loadingElement.querySelector('b')!.textContent = '正在导入新角色…';
       try {
-        const bundled = file === bundledModel;
-        await slot.controller.loadFile(file, bundled ? 'guide' : 'local');
-        if (bundled) slot.tail = slot.controller.getVisualRoot()?.getObjectByName('tail');
+        await loadSlot(slot, file, companion);
         const angle = (slots.length - 1) * 1.15;
         slot.controller.place(reuse ? new THREE.Vector3() :
           new THREE.Vector3(Math.cos(angle) * 1.6, 0, Math.sin(angle) * 1.6));
         placeButton.disabled = jumpButton.disabled = false;
         setFirstPerson(false);
         activeSlotIndex = slots.length - 1;
-        maybeAutoAssignPersonality(slot);
+        if (!companion) maybeAutoAssignPersonality(slot);
         syncAllUI();
         focusCharacter();
         const pid = theater.getPersonality(slot.controller.id);
@@ -1271,9 +1618,11 @@ async function bootstrap(): Promise<void> {
         toast(`已新增角色：${slot.controller.displayName}${pLabel}`);
       } catch (err) {
         if (!reuse) slots.pop()?.controller.dispose();
+        activeSlotIndex = Math.min(activeSlotIndex, slots.length - 1);
+        if (companion) throw err;
         toast(err instanceof Error ? err.message : '导入新角色失败', true);
       } finally {
-        loadingElement.hidden = true;
+        if (!companion) loadingElement.hidden = true;
         addVrmInput.value = '';
       }
     }
@@ -1286,9 +1635,7 @@ async function bootstrap(): Promise<void> {
       try {
         const clone = createSlot(`${src.controller.displayName} #${slots.length + 1}`);
         if (src.controller.sourceFile) {
-          const bundled = src.controller.sourceFile === bundledModel;
-          await clone.controller.loadFile(src.controller.sourceFile, bundled ? 'guide' : 'local');
-          if (bundled) clone.tail = clone.controller.getVisualRoot()?.getObjectByName('tail');
+          await loadSlot(clone, src.controller.sourceFile, src.companion);
           clone.controller.displayName = `${src.controller.displayName} #${slots.length}`;
         } else if (src.rig) {
           clone.rig = src.rig;
@@ -1323,6 +1670,7 @@ async function bootstrap(): Promise<void> {
       if (slots.length <= 1) return;
       finishInteraction();
       setFirstPerson(false);
+      stopWalk();
       const [removed] = slots.splice(activeSlotIndex, 1);
       attachments.clearCharacter(removed.controller.id);
       theater.removeCharacter(removed.controller.id);
@@ -1354,6 +1702,7 @@ async function bootstrap(): Promise<void> {
     interactSelect.addEventListener('change', () => {
       const s = activeSlot();
       s.interactMode = interactSelect.value as InteractMode;
+      if (s.interactMode === 'chase-ball') setBalls(true);
       if (s.interactMode !== 'normal') {
         theater.setPersonality(s.controller, 'none');
         personalitySelect.value = 'none';
@@ -1529,12 +1878,20 @@ async function bootstrap(): Promise<void> {
 
     // TAB 3: High-Quality Map Switcher, Atmosphere, Custom Map, Wind, Toys, Builder, Audio
     const mapSelect = element<HTMLSelectElement>('map-select');
-    for (const m of MAP_LIST) mapSelect.add(new Option(m.label, m.id));
-    element('map-description').textContent = MAP_LIST[0].description;
-    mapSelect.addEventListener('change', () => switchMap(mapSelect.value as MapId));
+    setupJournal(passport, message => toast(message, true));
+    syncAtlas = createAtlas(element('map-gallery'), mapSelect, passport, id => { void switchMap(id); });
+    syncAtlas(activeMapId, false);
+    element('stamp-stop').addEventListener('click', beginWalk);
+    element('map-event').addEventListener('click', () => {
+      hud.close();
+      toastElement.classList.remove('show');
+      playMapEvent();
+    });
+    element('cancel-walk').addEventListener('click', () => stopWalk());
 
     const atmosSelect = element<HTMLSelectElement>('atmosphere-preset');
     atmosSelect.addEventListener('change', () => {
+      cancelMapRequest();
       const preset = atmosSelect.value as AtmospherePreset;
       atmosphere.applyPreset(preset, renderer.xr.isPresenting);
       syncMapVisibility();
@@ -1547,6 +1904,7 @@ async function bootstrap(): Promise<void> {
       const file = customMapInput.files?.[0];
       if (!file) return;
       loadingElement.hidden = false;
+      cancelMapRequest();
       loadingElement.querySelector('b')!.textContent = '正在载入自定义地图…';
       try {
         const count = await atmosphere.loadCustomMap(file);
@@ -1566,6 +1924,7 @@ async function bootstrap(): Promise<void> {
     element('clear-custom-map').addEventListener('click', () => {
       atmosphere.clearCustomMap();
       syncMapVisibility();
+      placeParty(activeMapId);
       element<HTMLButtonElement>('clear-custom-map').disabled = true;
       const info = MAP_LIST.find(m => m.id === activeMapId);
       element('custom-map-status').textContent = `当前：${info?.label ?? '运动实验公园'}`;
@@ -1598,7 +1957,9 @@ async function bootstrap(): Promise<void> {
       if (!laser.enabled) laser.updateHit(null, elapsedTime);
       toast(laser.enabled ? '逗猫激光笔已开启：移动鼠标照射地面！' : '激光笔已关闭');
     });
+    showBalls.addEventListener('change', () => setBalls(showBalls.checked));
     element('reset-balls').addEventListener('click', () => {
+      setBalls(true);
       balls.resetBalls();
       if (gizmoSelection.kind === 'ball') { gizmoSelection = { kind: 'character' }; updateGizmo(); }
       toast('沙滩球已重置回广场');
@@ -1798,33 +2159,44 @@ async function bootstrap(): Promise<void> {
     });
 
     // TAB 5: Studio, Filters, Cinematic, Audio/Mic Lip-Sync, Webcam
-    const togglePhotoMode = (force?: boolean) => {
-      const next = force ?? !studio.photoMode;
-      studio.setPhotoMode(next);
-      element('photo-exit-bar').hidden = !next;
-      if (next) hud.close();
-    };
+    element('group-photo').addEventListener('click', () => arrangePhoto(false));
+    element('shuffle-group-pose').addEventListener('click', () => {
+      moment.pause(false);
+      groupPhoto?.changePose();
+    });
     element('photo-toggle').addEventListener('click', () => togglePhotoMode());
     element('enter-photo-mode').addEventListener('click', () => togglePhotoMode(true));
     element('quick-exit-photo').addEventListener('click', () => togglePhotoMode(false));
 
-    const snapPng = (transparent: boolean) => {
+    const snapPng = (transparent: boolean, card = false) => {
       const hidden: THREE.Object3D[] = [nature.group, atmosphere.studioGroup, atmosphere.customMapGroup,
         builder.root, balls.root, wind.fanGroup, minigames.propsGroup, particles.root, laser.dot, laser.ring];
       for (const tm of themedMaps.values()) hidden.push(tm.group);
       if (atmosphere.skyDome) hidden.push(atmosphere.skyDome);
-      const guides: THREE.Object3D[] = [pathLine, selectionRing, gizmo.getHelper(), xrEnvironment.cursorObject, xrEnvironment.anchorMarker];
+      const guides: THREE.Object3D[] = [waypoint.group, pathLine, selectionRing, gizmo.getHelper(), xrEnvironment.cursorObject, xrEnvironment.anchorMarker];
       for (const { controller } of slots) {
         if (controller.collisionGuide) guides.push(controller.collisionGuide);
       }
+      const id = atmosphere.hasCustomMap || atmosphere.isStudio ? null : activeMapId;
+      const decorate = card ? (frame: HTMLCanvasElement) => postcard(frame, {
+        id, title: id ? destination(id).label : atmosphere.hasCustomMap ? '自由取景' : '摄影棚',
+        companions: [...new Set(slots.flatMap(s => s.companion ? [s.companion.name] : []))],
+        date: new Date(), collected: id ? passport.has(id) : false, complete: passport.size === MAP_LIST.length,
+      }) : undefined;
       try {
-        studio.capturePNG(renderer, scene, camera, transparent, hidden, guides,
-          () => art.render(scene, camera, activeChar().getHeadWorldPosition(scratchHead)));
-        toast(transparent ? '透明立绘已导出' : 'PNG 照片已导出');
+        display.capture(studio.recording, () =>
+          studio.capturePNG(renderer, scene, camera, transparent, hidden, guides,
+            () => art.render(scene, camera, activeChar().getHeadWorldPosition(scratchHead)), decorate));
+        element('stamp-earned').hidden = true;
+        toast(transparent ? '透明立绘已导出' : card ? '旅行明信片已导出' : 'PNG 照片已导出');
       } catch (err) {
         toast(err instanceof Error ? err.message : '照片导出失败', true);
+      } finally {
+        moment.invalidate();
       }
     };
+    element('export-postcard').addEventListener('click', () => snapPng(false,true));
+    element('quick-postcard').addEventListener('click', () => snapPng(false,true));
     element('export-png').addEventListener('click', () => snapPng(false));
     element('quick-snap-png').addEventListener('click', () => snapPng(false));
     element('export-transparent-png').addEventListener('click', () => snapPng(true));
@@ -1881,7 +2253,8 @@ async function bootstrap(): Promise<void> {
     const filterSelect = element<HTMLSelectElement>('visual-filter');
     for (const f of VISUAL_FILTERS) filterSelect.add(new Option(f.label, f.id));
     filterSelect.addEventListener('change', () => {
-      atmosphere.setVisualFilter(filterSelect.value as VisualFilter, canvas, renderer);
+      atmosphere.setVisualFilter(filterSelect.value as VisualFilter, canvas);
+      display.apply();
     });
 
     const cinematicSelect = element<HTMLSelectElement>('cinematic-camera');
@@ -2025,7 +2398,7 @@ async function bootstrap(): Promise<void> {
   function updateGizmo(): void {
     finishInteraction();
     const targetLabel = element('gizmo-target-label');
-    const allowed = gizmoEnabled.checked && !renderer.xr.isPresenting && !previewCamera.firstPerson;
+    const allowed = gizmoEnabled.checked && !studio.photoMode && !renderer.xr.isPresenting && !previewCamera.firstPerson;
     if (!allowed) {
       gizmo.enabled = false;
       gizmo.detach();
@@ -2095,7 +2468,7 @@ async function bootstrap(): Promise<void> {
     const follow = element<HTMLButtonElement>('quick-follow');
     follow.setAttribute('aria-pressed', String(followCamera.checked && !previewCamera.firstPerson));
     follow.disabled = previewCamera.firstPerson || studio.cinematicMode !== 'off';
-    orbit.enabled = followCamera.checked && !previewCamera.firstPerson && !renderer.xr.isPresenting && !gizmo.dragging && studio.cinematicMode === 'off';
+    orbit.enabled = !!groupPhoto || followCamera.checked && !previewCamera.firstPerson && !renderer.xr.isPresenting && !gizmo.dragging && studio.cinematicMode === 'off';
     if (!orbit.enabled && !previewCamera.firstPerson) {
       camera.rotation.reorder('YXZ');
       yaw = camera.rotation.y;
@@ -2294,6 +2667,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function startStation(): void {
+    stopWalk();
     const c = activeChar();
     if (renderer.xr.isPresenting || !c.loaded) return;
     finishInteraction();
@@ -2378,12 +2752,11 @@ async function bootstrap(): Promise<void> {
       loadingElement.querySelector('b')!.textContent = '正在载入模型…';
       try {
         finishInteraction();
+        stopWalk();
         const s = activeSlot();
         attachments.clearCharacter(s.controller.id);
-        await s.controller.loadFile(file);
+        await loadSlot(s, file);
         s.gaitBeforeTerrain = undefined;
-        s.rig = undefined;
-        s.tail = undefined;
         tour = false; stationRunning = false;
         placeButton.disabled = false;
         jumpButton.disabled = false;
@@ -2473,8 +2846,9 @@ async function bootstrap(): Promise<void> {
     addEventListener('resize', () => {
       camera.aspect = innerWidth / innerHeight;
       camera.updateProjectionMatrix();
-      atmosphere.setVisualFilter(atmosphere.filter, canvas, renderer);
-      renderer.setSize(innerWidth, innerHeight);
+      groupPhoto?.frame();
+      budget.resetTiming();
+      display.apply();
     });
   }
 
@@ -2511,8 +2885,7 @@ async function bootstrap(): Promise<void> {
       };
       xrSession = await navigator.xr.requestSession('immersive-ar', sessionInit);
       setFirstPerson(false);
-      studio.setPhotoMode(false);
-      element('photo-exit-bar').hidden = true;
+      togglePhotoMode(false);
       studio.cinematicMode = 'off';
       theater.stopDialogue();
       minigames.stop(allChars());
@@ -2566,12 +2939,12 @@ async function bootstrap(): Promise<void> {
     atmosphere.setARVisibility(false);
     syncMapVisibility();
     builder.root.visible = true;
-    balls.root.visible = true;
+    setBalls(showBalls.checked);
     wind.fanGroup.visible = wind.fanEnabled;
     particles.root.visible = true;
     slots.forEach(s => { if (s.controller.loaded) s.controller.root.visible = true; });
     activeChar().place(new THREE.Vector3(0, 0, 0));
-    queueMicrotask(() => { updateGizmo(); syncOrbitControls(); });
+    queueMicrotask(() => { display.apply(); updateGizmo(); syncOrbitControls(); });
     runtimeLabel.textContent = '本地场景';
     startARButton.querySelector('span')!.textContent = '启动 AR';
     arBadge.textContent = isARSupported ? 'WebXR AR 可用' : '使用调试场景';
@@ -2621,10 +2994,11 @@ async function bootstrap(): Promise<void> {
 
   function setupCameraControls(): void {
     addEventListener('keydown', event => {
+      if (journal.open) return;
       if (event.code === 'Escape' && gizmo.dragging) { gizmo.reset(); finishInteraction(); event.preventDefault(); return; }
+      if (event.code === 'Escape' && walk) { stopWalk(); event.preventDefault(); return; }
       if (event.code === 'Escape' && studio.photoMode) {
-        studio.setPhotoMode(false);
-        element('photo-exit-bar').hidden = true;
+        togglePhotoMode(false);
         event.preventDefault();
         return;
       }
@@ -2746,6 +3120,10 @@ async function bootstrap(): Promise<void> {
     updateBehaviorDescription();
   }
 
+  function updateText(label: HTMLElement, value: string) {
+    if (label.textContent !== value) label.textContent = value;
+  }
+
   function updateRuntimeStats(delta: number): void {
     fpsAccumulator += delta;
     frameCounter++;
@@ -2753,33 +3131,33 @@ async function bootstrap(): Promise<void> {
     if (statsRefresh > 0) return;
     statsRefresh = 0.1;
     const c = activeChar();
-    const actorState = simulationPaused ? '已暂停' : c.sitting ? '长椅小憩' : c.previewing ? '动画预览'
+    const actorState = simulationPaused ? '已暂停' : walk ? '前往打卡' : c.sitting ? '长椅小憩' : c.previewing ? '动画预览'
       : (BEHAVIORS.find(b => b.id === c.mode)?.label ?? c.activity);
-    if (element('actor-state').textContent !== actorState) element('actor-state').textContent = actorState;
-    element('character-position').textContent = c.loaded
-      ? `${c.displayName} · X ${c.position.x.toFixed(2)} · Y ${c.position.y.toFixed(2)} · Z ${c.position.z.toFixed(2)} m${gizmo.dragging ? ' · 拖动中' : ''}`
-      : '尚未载入角色';
-    planeCount.textContent = String(xrEnvironment.planeCount);
-    depthCount.textContent = String(xrEnvironment.depthTriangleCount);
-    motionState.textContent = c.motionState === 'walk' ? (findLocomotionDef(c.locomotionStyle)?.label ?? 'walk') : c.motionState;
-    behaviorSelect.value = c.mode;
-    element('task-status').textContent = c.activity + ' · ' + (
-      c.isRootMotionActive
-        ? `根位移驱动 · ${c.navigator.status}`
-        : config.character.moveSpeedMetersPerSecond === 0
-          ? '速度为 0，运动暂停'
-          : c.navigator.status
-    );
-    element('tour-stations').textContent = tour ? '停止巡展' : '全部巡展';
-    if (renderer.xr.isPresenting) {
-      depthBadge.textContent = xrEnvironment.depthAvailable ? '实时深度启用' : '平面碰撞模式';
-      depthBadge.className = xrEnvironment.depthAvailable ? 'badge' : 'badge warn';
-    } else {
-      depthBadge.textContent = `角色 ${slots.filter(s => s.controller.loaded).length} · 摆件 ${builder.items.length}`;
-      depthBadge.className = 'badge muted';
+    updateText(element('actor-state'), actorState);
+    if (!element('pane-actors').hidden) {
+      updateText(element('character-position'), c.loaded
+        ? `${c.displayName} · X ${c.position.x.toFixed(2)} · Y ${c.position.y.toFixed(2)} · Z ${c.position.z.toFixed(2)} m${gizmo.dragging ? ' · 拖动中' : ''}`
+        : '尚未载入角色');
+      if (behaviorSelect.value !== c.mode) behaviorSelect.value = c.mode;
+      const status = c.isRootMotionActive ? '根位移驱动 · ' + c.navigator.status
+        : config.character.moveSpeedMetersPerSecond === 0 ? '速度为 0，运动暂停' : c.navigator.status;
+      updateText(element('task-status'), c.activity + ' · ' + status);
+      updateText(element('tour-stations'), tour ? '停止巡展' : '全部巡展');
+    }
+    if (!element('debug-panel').hidden) {
+      updateText(planeCount, String(xrEnvironment.planeCount));
+      updateText(depthCount, String(xrEnvironment.depthTriangleCount));
+      updateText(motionState, c.motionState === 'walk' ? (findLocomotionDef(c.locomotionStyle)?.label ?? 'walk') : c.motionState);
+      if (renderer.xr.isPresenting) {
+        updateText(depthBadge, xrEnvironment.depthAvailable ? '实时深度启用' : '平面碰撞模式');
+        depthBadge.className = xrEnvironment.depthAvailable ? 'badge' : 'badge warn';
+      } else {
+        updateText(depthBadge, `角色 ${slots.filter(s => s.controller.loaded).length} · 摆件 ${builder.items.length}`);
+        depthBadge.className = 'badge muted';
+      }
     }
     if (fpsAccumulator >= 0.5) {
-      fpsLabel.textContent = `${Math.round(frameCounter / fpsAccumulator)} FPS`;
+      updateText(fpsLabel, `${Math.round(frameCounter / fpsAccumulator)} FPS`);
       fpsAccumulator = 0;
       frameCounter = 0;
     }
@@ -2787,6 +3165,7 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch(error => {
+  loadingElement.hidden = true;
   console.error(error);
   toast(error instanceof Error ? error.message : 'Demo 初始化失败', true);
 });

@@ -45,9 +45,10 @@ test('nature scene exposes benches, movables, surface types, smart terrain gaits
   nature.updateEnvironment(2.5, 1 / 60, 0.8, 0.5, true);
 });
 
-test('all 4 themed high-quality maps build cleanly with colliders, benches, and movables', () => {
-  assert.equal(MAP_LIST.length, 5);
-  for (const id of ['sakura-shrine', 'cyber-rooftop', 'forest-campsite', 'hero-sanctuary']) {
+test('all eight themed maps build cleanly with colliders, benches, and movables', () => {
+  assert.equal(MAP_LIST.length, 9);
+  for (const { id } of MAP_LIST) {
+    if (id === 'park') continue;
     const map = createThemedMap(id);
     assert.ok(map.colliders.length >= 4, `${id} should have solid colliders`);
     assert.ok(map.benches.length >= 2, `${id} should have clickable benches`);
@@ -110,6 +111,11 @@ test('simple geometric bone props face forward, support custom offsets, and clea
   assert.equal(t.x, 0.05);
   assert.equal(t.rx, 25);
   assert.equal(t.scale, 1.4);
+  mgr.detachAll(actor.id);
+  assert.equal(actor.getBone('rightHand').getObjectByName('prop:hero-sword'), undefined);
+  mgr.rebindAll(actor);
+  assert.equal(actor.getBone('rightHand').getObjectByName('prop:hero-sword'), swordObj);
+  assert.deepEqual(mgr.getPropTransform(actor.id, 'hero-sword'), t);
   mgr.resetPropTransform(actor.id, 'hero-sword');
   assert.equal(mgr.getPropTransform(actor.id, 'hero-sword').x, 0);
 

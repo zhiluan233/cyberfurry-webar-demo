@@ -67,4 +67,5 @@ export interface CursorHit {
 
 export interface CollisionWorld {
   meshes: THREE.Mesh[];
+  nearby?(position: THREE.Vector3, horizontalReach: number): THREE.Mesh[];
 }

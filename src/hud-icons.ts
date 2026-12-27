@@ -6,6 +6,7 @@ const lines: Record<string, string> = {
   ar: '<path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M12 5.8 6.5 9v6l5.5 3.2 5.5-3.2V9zM7 9.4l5 2.9 5-2.9m-5 2.9v5"/>',
   debug: '<path d="m10 2-.7 2.1-2 .9-2.2-.6-2 3.5 1.5 1.8v4.5L3 16.1l2.1 3.5 2.2-.6 2 .9.7 2.1h4l.7-2.1 2-.9 2.2.6 2-3.5-1.5-1.9V9.7L21 8l-2.1-3.6-2.2.6-2-.9L14 2z"/><circle cx="12" cy="12" r="3.4"/>',
   help: '<circle cx="12" cy="12" r="9.25"/><path d="M9 9a3 3 0 1 1 4.4 2.7Q12 12.4 12 14m0 3v.1"/>',
+  replay: '<path d="M4.5 10a8 8 0 1 1 .35 5M4.5 4v6h6"/>',
   play: '<path fill="currentColor" d="M6.5 4.5v15l13-7.5z"/>',
   pause: '<path stroke-width="4" d="M8 6v12m8-12v12"/>',
   focus: '<circle cx="12" cy="12" r="4"/><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/>',

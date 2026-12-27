@@ -844,6 +844,7 @@ export class PhotoStudioController {
     hiddenForCutout: readonly THREE.Object3D[],
     hiddenForPhoto: readonly THREE.Object3D[] = [],
     renderFrame = () => renderer.render(scene, camera),
+    decorate?: (frame: HTMLCanvasElement) => HTMLCanvasElement,
   ): void {
     const prevBg = scene.background;
     const prevFog = scene.fog;
@@ -859,7 +860,8 @@ export class PhotoStudioController {
         renderer.setClearAlpha(0);
       }
       renderFrame();
-      dataUrl = this.filteredFrame(renderer.domElement).toDataURL('image/png');
+      const photo = this.filteredFrame(renderer.domElement);
+      dataUrl = (decorate ? decorate(photo) : photo).toDataURL('image/png');
       if (dataUrl === 'data:,') throw new Error('画面尺寸超出浏览器限制，请缩小窗口后重试');
     } finally {
       for (const obj of visible) obj.visible = true;
@@ -871,7 +873,7 @@ export class PhotoStudioController {
       if (transparent || visible.length) renderFrame();
     }
     const link = document.createElement('a');
-    link.download = `cyberfurry-${transparent ? 'cutout' : 'photo'}-${Date.now()}.png`;
+    link.download = `cyberfurry-${transparent ? 'cutout' : decorate ? 'postcard' : 'photo'}-${Date.now()}.png`;
     link.href = dataUrl;
     link.click();
   }

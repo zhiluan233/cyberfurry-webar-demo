@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { LocomotionStyle } from './locomotion';
+import { parkButterflies } from './park-butterflies';
 import { createParkFoliage } from './park-scenery';
 
 export type SurfaceType = 'grass' | 'stone' | 'wood' | 'water' | 'sand' | 'track';
@@ -36,6 +38,7 @@ export interface NatureSceneResult {
   movables: Map<string, MovableItem>;
   getSurfaceType: (position: THREE.Vector3) => SurfaceType;
   getSuggestedGait: (position: THREE.Vector3, previousY?: number) => LocomotionStyle | null;
+  celebrate: (center: THREE.Vector3) => void;
   updateEnvironment: (time: number, delta: number, windStrength: number, windAngleRad: number, isNight: boolean) => void;
 }
 
@@ -276,6 +279,40 @@ function createWaterMaterial(): { material: THREE.Material; uniforms: { uTime: {
 }
 
 /** A continuous, metre-scale park. Only solid surfaces enter the collision world. */
+// Group repeated, fixed station parts by material and area. Keep the original
+// colliders and movable groups intact so a step or railing remains individually hittable.
+function batchStationParts(group: THREE.Group) {
+  const cells = new Map<string, THREE.Mesh[]>();
+  for (const mesh of group.children) {
+    if (!(mesh instanceof THREE.Mesh) || mesh instanceof THREE.InstancedMesh || mesh.userData.movableId) continue;
+    if (!(mesh.material instanceof THREE.MeshStandardMaterial) || mesh.material.transparent) continue;
+    if (!(mesh.geometry instanceof THREE.BoxGeometry || mesh.geometry instanceof THREE.CylinderGeometry)) continue;
+    const x = Math.round(mesh.position.x / 10);
+    const z = Math.round(mesh.position.z / 10);
+    const key = [x, z, mesh.material.uuid, mesh.castShadow, mesh.receiveShadow].join('/');
+    const list = cells.get(key) ?? [];
+    list.push(mesh);
+    cells.set(key, list);
+  }
+  for (const parts of cells.values()) {
+    if (parts.length < 2) continue;
+    const geometry = mergeGeometries(parts.map(part => {
+      part.updateMatrix();
+      return part.geometry.clone().applyMatrix4(part.matrix);
+    }));
+    if (!geometry) continue;
+    const combined = new THREE.Mesh(geometry, parts[0].material);
+    combined.castShadow = parts[0].castShadow;
+    combined.receiveShadow = parts[0].receiveShadow;
+    combined.name = 'Station fittings';
+    group.add(combined);
+    for (const part of parts) {
+      if (part.userData.isEnvironmentCollider) part.visible = false;
+      else part.removeFromParent();
+    }
+  }
+}
+
 export function createNatureScene(): NatureSceneResult {
   const group = new THREE.Group();
   group.name = 'Locomotion garden · 运动实验公园';
@@ -766,7 +803,21 @@ export function createNatureScene(): NatureSceneResult {
   };
 
   const grassCount = 320;
-  const grassInstanced = new THREE.InstancedMesh(foliage.tuft(false), foliage.material, grassCount);
+  // One static per-blade phase, one wind vector per frame. Bending in the vertex
+  // shader keeps the roots pinned without repeatedly uploading all instance matrices.
+  const breeze = { value: new THREE.Vector3() };
+  const grassMaterial = foliage.material.clone();
+  grassMaterial.onBeforeCompile = shader => {
+    shader.uniforms.uGrassWind = breeze;
+    shader.vertexShader = 'uniform vec3 uGrassWind; attribute float aGrassPhase;\n' + shader.vertexShader
+      .replace('#include <project_vertex>', `
+        vec2 dir = vec2(dot(instanceMatrix[0].xz, uGrassWind.xy), dot(instanceMatrix[2].xz, uGrassWind.xy));
+        transformed.xz += dir * max(position.y, 0.0) * instanceMatrix[1].y * sin(uGrassWind.z + aGrassPhase);
+        #include <project_vertex>
+      `);
+  };
+  grassMaterial.customProgramCacheKey = () => 'park-grass';
+  const grassInstanced = new THREE.InstancedMesh(foliage.tuft(false), grassMaterial, grassCount);
   grassInstanced.receiveShadow = true;
   const flowerCount = 84;
   const flowerInstanced = new THREE.InstancedMesh(foliage.tuft(true), foliage.material, flowerCount);
@@ -778,7 +829,7 @@ export function createNatureScene(): NatureSceneResult {
   const pebbleInstanced = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
 
   const dummy = new THREE.Object3D();
-  const grassBaseData: Array<{ x: number; z: number; scaleY: number; rotY: number; phase: number }> = [];
+  const grassPhases = new Float32Array(grassCount);
   let gPlaced = 0;
   for (let tries = 0; tries < 2400 && gPlaced < grassCount; tries += 1) {
     const x = (rand() - 0.5) * 37.5;
@@ -791,9 +842,10 @@ export function createNatureScene(): NatureSceneResult {
     dummy.scale.set(0.8 + rand() * 0.6, scaleY, 0.8 + rand() * 0.6);
     dummy.updateMatrix();
     grassInstanced.setMatrixAt(gPlaced, dummy.matrix);
-    grassBaseData.push({ x, z, scaleY, rotY, phase: rand() * Math.PI * 2 });
+    grassPhases[gPlaced] = rand() * Math.PI * 2;
     gPlaced += 1;
   }
+  grassInstanced.geometry.setAttribute('aGrassPhase', new THREE.InstancedBufferAttribute(grassPhases, 1));
   grassInstanced.count = gPlaced;
   grassInstanced.instanceMatrix.needsUpdate = true;
   group.add(grassInstanced);
@@ -875,7 +927,12 @@ export function createNatureScene(): NatureSceneResult {
     box(-10.7, 0.5, side * 20.4, 17.8, 0.06, 0.045, metal);
     box(10.7, 0.5, side * 20.4, 17.8, 0.06, 0.045, metal);
   }
+  batchStationParts(group);
   group.updateMatrixWorld(true);
+  const editable = new Set([...movables.values()].map(entry => entry.object));
+  group.traverse(node => {
+    if (node !== group && !editable.has(node)) node.matrixAutoUpdate = false;
+  });
 
   const getSurfaceType = (pos: THREE.Vector3): SurfaceType => {
     const x = pos.x;
@@ -914,8 +971,14 @@ export function createNatureScene(): NatureSceneResult {
     return null;
   };
 
-  let grassAnimAccum = 0;
+  let butterflies: ReturnType<typeof parkButterflies> | undefined;
+  const celebrate = (center: THREE.Vector3) => {
+    butterflies ??= parkButterflies(group);
+    butterflies.start(center);
+  };
+  let windPhase = 0;
   const updateEnvironment = (time: number, delta: number, windStrength: number, windAngleRad: number, isNight: boolean): void => {
+    butterflies?.update(delta, windStrength);
     if (waterUniforms) {
       waterUniforms.uTime.value = time;
       waterUniforms.uNight.value = THREE.MathUtils.lerp(waterUniforms.uNight.value, isNight ? 1 : 0, Math.min(1, delta * 3));
@@ -923,7 +986,10 @@ export function createNatureScene(): NatureSceneResult {
     const targetEmissive = isNight ? 2.4 : 0.15;
     lampBulbMat.emissiveIntensity = THREE.MathUtils.lerp(lampBulbMat.emissiveIntensity, targetEmissive, Math.min(1, delta * 3));
     const targetLight = isNight ? 6.5 : 0;
-    for (const nl of nightLights) nl.intensity = THREE.MathUtils.lerp(nl.intensity, targetLight, Math.min(1, delta * 3));
+    for (const nl of nightLights) {
+      nl.intensity = THREE.MathUtils.lerp(nl.intensity, targetLight, Math.min(1, delta * 3));
+      nl.visible = isNight || nl.intensity > .01;
+    }
 
     fireflies.visible = isNight;
     if (isNight) {
@@ -940,25 +1006,10 @@ export function createNatureScene(): NatureSceneResult {
       fireflyMat.opacity = 0.55 + Math.sin(time * 2.6) * 0.3;
     }
 
-    // Throttle instanced grass matrix refresh to ~30 Hz for top performance
-    grassAnimAccum += delta;
-    if (grassAnimAccum >= 0.033 && gPlaced > 0) {
-      grassAnimAccum = 0;
-      const swayAmt = 0.06 + Math.min(2.5, windStrength) * 0.16;
-      const cosW = Math.cos(windAngleRad);
-      const sinW = Math.sin(windAngleRad);
-      for (let i = 0; i < gPlaced; i += 1) {
-        const g = grassBaseData[i];
-        const bend = Math.sin(time * (1.8 + windStrength * 1.4) + g.phase) * swayAmt;
-        dummy.position.set(g.x, 0, g.z);
-        dummy.rotation.set(sinW * bend, g.rotY, -cosW * bend);
-        dummy.scale.set(1, g.scaleY, 1);
-        dummy.updateMatrix();
-        grassInstanced.setMatrixAt(i, dummy.matrix);
-      }
-      grassInstanced.instanceMatrix.needsUpdate = true;
-    }
+    const sway = 0.06 + Math.min(2.5, windStrength) * 0.16;
+    windPhase = (windPhase + delta * (1.8 + windStrength * 1.4)) % (2 * Math.PI);
+    breeze.value.set(Math.cos(windAngleRad) * sway, Math.sin(windAngleRad) * sway, windPhase);
   };
 
-  return { group, colliders, stations, benches, movables, getSurfaceType, getSuggestedGait, updateEnvironment };
+  return { group, colliders, stations, benches, movables, getSurfaceType, getSuggestedGait, celebrate, updateEnvironment };
 }

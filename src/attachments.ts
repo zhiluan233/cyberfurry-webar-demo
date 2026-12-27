@@ -189,6 +189,14 @@ interface EquippedPropEntry {
   transform: PropTransformOffset;
 }
 
+// Cancel the model's import units, preserving the user's independent height control.
+function bindBasis(character: CharacterController, bone: THREE.Object3D, pivot: THREE.Group) {
+  pivot.quaternion.copy(character.poseBasis);
+  const scale = bone.getWorldScale(new THREE.Vector3());
+  pivot.scale.setScalar(1 / Math.max(0.05, Math.abs(scale.y) / Math.max(0.4, character.heightScale)));
+  if (pivot.parent !== bone) bone.add(pivot);
+}
+
 export class AttachmentManager {
   private readonly equipped = new Map<string, Map<PropId, EquippedPropEntry>>();
   private readonly customAttached = new Map<string, { basisPivot: THREE.Group; userOffsetPivot: THREE.Group; bone: VRMHumanBoneName; name: string; transform: PropTransformOffset }>();
@@ -263,12 +271,6 @@ export class AttachmentManager {
 
     const basisPivot = new THREE.Group();
     basisPivot.name = `prop-basis:${propId}`;
-    basisPivot.quaternion.copy(character.poseBasis);
-
-    const boneScale = bone.getWorldScale(new THREE.Vector3());
-    const invScale = 1 / Math.max(0.05, Math.abs(boneScale.y) / Math.max(0.4, character.heightScale));
-    basisPivot.scale.setScalar(invScale);
-
     const userOffsetPivot = new THREE.Group();
     userOffsetPivot.name = `prop-offset:${propId}`;
     const transform = initialTransform ? { ...initialTransform } : defaultPropTransform();
@@ -277,7 +279,7 @@ export class AttachmentManager {
     const propGroup = buildSimplePropMesh(propId);
     userOffsetPivot.add(propGroup);
     basisPivot.add(userOffsetPivot);
-    bone.add(basisPivot);
+    bindBasis(character, bone, basisPivot);
 
     map.set(propId, { basisPivot, userOffsetPivot, propGroup, transform });
     return true;
@@ -310,12 +312,6 @@ export class AttachmentManager {
 
       const basisPivot = new THREE.Group();
       basisPivot.name = `custom-prop:${file.name}`;
-      basisPivot.quaternion.copy(character.poseBasis);
-
-      const boneScale = bone.getWorldScale(new THREE.Vector3());
-      const invScale = 1 / Math.max(0.05, Math.abs(boneScale.y) / Math.max(0.4, character.heightScale));
-      basisPivot.scale.setScalar(invScale);
-
       const userOffsetPivot = new THREE.Group();
       const transform = { ...defaultPropTransform(), y: offsetY, scale };
       this.applyOffsetPivot(userOffsetPivot, transform);
@@ -331,7 +327,7 @@ export class AttachmentManager {
       model.position.set(-center.x * norm, -center.y * norm, -center.z * norm);
       userOffsetPivot.add(model);
       basisPivot.add(userOffsetPivot);
-      bone.add(basisPivot);
+      bindBasis(character, bone, basisPivot);
       this.customAttached.set(character.id, { basisPivot, userOffsetPivot, bone: boneName, name: file.name, transform });
     } finally {
       URL.revokeObjectURL(url);
@@ -351,12 +347,24 @@ export class AttachmentManager {
     this.customAttached.delete(characterId);
   }
 
+  // Keep both user-provided GLBs and built-in props alive while the old VRM is disposed.
+  detachAll(id: string): void {
+    this.equipped.get(id)?.forEach(entry => entry.basisPivot.removeFromParent());
+    this.customAttached.get(id)?.basisPivot.removeFromParent();
+  }
+
   rebindAll(character: CharacterController): void {
-    const map = this.equipped.get(character.id);
-    if (!map) return;
-    const saved = [...map.entries()].map(([id, entry]) => ({ id, transform: { ...entry.transform } }));
-    for (const { id } of saved) this.unequipProp(character.id, id);
-    for (const { id, transform } of saved) this.equipProp(character, id, transform);
+    const bind = (name: VRMHumanBoneName, pivot: THREE.Group) => {
+      const bone = character.getBone(name) ?? character.getRawBone(name);
+      if (!bone) return;
+      bindBasis(character, bone, pivot);
+    };
+    this.equipped.get(character.id)?.forEach((entry, id) => {
+      const def = SIMPLE_PROPS.find(prop => prop.id === id);
+      if (def) bind(def.bone, entry.basisPivot);
+    });
+    const custom = this.customAttached.get(character.id);
+    if (custom) bind(custom.bone, custom.basisPivot);
   }
 
   clearCharacter(characterId: string): void {

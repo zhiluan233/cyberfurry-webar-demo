@@ -46,8 +46,8 @@ def cheek_arc(x, depth, row):
     return ((front+back) + (front-back)*depth)*.5 + projection*exp(-(x/spread)**2)*max(0,depth)
 
 
-def surface(x, y):
-    for a, b in zip(PROFILE, PROFILE[1:]):
+def surface(x, y, profile=PROFILE):
+    for a, b in zip(profile, profile[1:]):
         if y <= b[0]:
             t = max(0, (y-a[0]) / (b[0]-a[0]))
             row = [u*(1-t)+v*t for u,v in zip(a,b)]
@@ -86,15 +86,16 @@ def locks(out, name, path, shades, bone='head', detail=1, across=None):
     out.add(name, verts, faces, colors, bone, subdiv=detail)
 
 
-def cheeks(out):
+def cheeks(out, design=None):
+    profile = design.profile if design else PROFILE
     n = 104
     skin, paint = [], []
     rows = []
-    for row, following in zip(PROFILE, PROFILE[1:]):
+    for row, following in zip(profile, profile[1:]):
         rows.append(row)
         if 1265 <= row[0] < 1353:
             rows.append([(a+b)*.5 for a,b in zip(row,following)])
-    rows.append(PROFILE[-1])
+    rows.append(profile[-1])
     for row in rows:
         y,w = row[:2]
         for i in range(n):
@@ -108,11 +109,14 @@ def cheeks(out):
             c = mix(c,0x819FCD,mask*.83)
             c = mix(c,0xFFAE9E,blush*.78)
             skin.append((x*.001,y*.001,z*.001))
-            paint.append(c)
+            paint.append(design.fur(abs(x), y, cos(a)) if design else c)
     faces = grid(n,len(rows))
     faces.extend([tuple(range(n)),tuple(range(len(skin)-n,len(skin)))])
     out.add('Cheeks and bridge',skin,faces,paint,'head',subdiv=1)
     for s in (-1,1):
+        if design:
+            design.ruff(out, s)
+            continue
         for i,path in enumerate([
             [(102,1327,60,18,12),(129,1322,65,23,39),(166,1325,59,12,18),(194,1344,38,.2,.5)],
             [(89,1315,73,16,12),(122,1311,71,26,36),(166,1303,65,14,18),(202,1315,42,.6,.5)],
@@ -126,6 +130,8 @@ def cheeks(out):
     nose=[(1301,1,177,2,INK),(1304,6,179,5,INK),(1310,13,177,8,INK),
           (1313,12,177,7,NIGHT),(1315,8,175,6,0x6586AB),(1315,2,174,2,0x90A7C0)]
     verts, c = [], []
+    if design:
+        nose = design.nose
     for y,w,z,d,shade in nose:
         for i in range(20):
             a = i*pi/10
@@ -149,16 +155,23 @@ def cheeks(out):
                 gap = {'aa':18,'happy':12,'surprised':15}.get(expression,2.8)
                 opening = 6 if rounded else 1.2
                 y = base + (opening-(1-row/3)*gap)*(1-t*t)**.60
-                v.append((x*.001,y*.001,(surface(x,y)+2)*.001))
+                if design:
+                    x *= design.smile_width
+                    y += design.smile_curve*t*t
+                v.append((x*.001,y*.001,(surface(x,y,profile)+2)*.001))
         return v
     out.add('Smile',mouth(''),grid(33,4,False),[0x421B36]*33+[0xAD495F]*33+[0x301831]*66,'head',
             morphs={k:mouth(k) for k in ('aa','happy','angry','surprised')},unlit=True)
 
 
-def face_marks(out, side):
+def face_marks(out, side, design=None):
     # Keep the rounded eye and soft, nearly horizontal lower lid. Measure
     # the contours in the same coordinates as the muzzle and cheek cage.
     cx, cy, half_width = 70, 1348, 38
+    profile = design.profile if design else PROFILE
+    tilt, scale = 6, 1
+    if design:
+        cx, cy, half_width, tilt, scale = design.eye
     iris = cx - 3.5
 
     def at(u):
@@ -166,11 +179,11 @@ def face_marks(out, side):
 
     def upper(x):
         u = (x-cx)/half_width
-        return cy + 6*u + 25*max(0,1-u*u)**.42*(1+.09*u)
+        return cy + tilt*u + 25*scale*max(0,1-u*u)**.42*(1+.09*u)
 
     def lower(x):
         u = (x-cx)/half_width
-        return cy + 6*u - 19*max(0,1-u*u)**.45*(1+.28*u)
+        return cy + tilt*u - 19*scale*max(0,1-u*u)**.45*(1+.28*u)
 
     def shut(x, expression):
         u = (x-cx)/half_width
@@ -195,8 +208,8 @@ def face_marks(out, side):
                     h = (-.45 + 4.7*(1-(1-travel)**1.55) if expression
                          else -.38 + 1.55*travel)
                     flush = exp(-((x-90)/30)**2-((y-1311)/12)**2)*sqrt(1-(x/169)**2)
-                    paint.append(mix(SNOW,0xFFAE9E,flush*.78))
-                    v.append((x*side*.001,y*.001,(surface(x,y)+h)*.001))
+                    paint.append(design.fur(x,y,sqrt(1-(x/169)**2)) if design else mix(SNOW,0xFFAE9E,flush*.78))
+                    v.append((x*side*.001,y*.001,(surface(x,y,profile)+h)*.001))
             return v,paint
         v,paint = film('')
         out.add('Upper eyelid' if top else 'Lower eyelid',v,grid(49,6,False),paint,'head',
@@ -236,7 +249,7 @@ def face_marks(out, side):
                 elif expression == 'angry' and motion=='lash':
                     y += 4*u - 3 + (y-p[2])*.21
                     lift += 2.3
-            base = surface(x,y)
+            base = surface(x,y,profile)
             return (x*side*.001, y*.001, (base+lift)*.001)
         targets = {e:[map_to_skin(p,e) for p in points] for e in ('blink','happy','surprised','angry')} if motion else None
         out.add(name,[map_to_skin(p,'') for p in points],faces,colors,'head',morphs=targets,unlit=True)
@@ -269,12 +282,17 @@ def face_marks(out, side):
 
     # Round pupils under a cool upper shadow. The lower crescent and the
     # small catchlights point to a single light source across both eyes.
-    jewel('Limbus',iris,cy+3,25.3,27.5,[0x377698,0x192657,INK],1.65)
-    jewel('Lagoon',iris,cy+3,22.7,25.1,[0x9CFFED,0x42E3E4,0x2789D3,0x3450A2,0x2C2E69,INK,INK],2.2)
-    jewel('Pupil',iris,cy+4,11,14.8,[0x175095,0x121F51,0x111536,INK,INK],2.7)
+    iris_ramp = design.iris if design else [0x9CFFED,0x42E3E4,0x2789D3,0x3450A2,0x2C2E69,INK,INK]
+    dark = design.ink if design else INK
+    rim_colors = design.rim if design else [0x377698,0x192657,INK]
+    pupil = design.pupil if design else [0x175095,0x121F51,0x111536,INK,INK]
+    radius = design.radius if design else 1
+    jewel('Limbus',iris,cy+3,25.3*radius,27.5*scale,rim_colors,1.65)
+    jewel('Iris',iris,cy+3,22.7*radius,25.1*scale,iris_ramp,2.2)
+    jewel('Pupil',iris,cy+4,design.pupil_width if design else 11,14.8*scale,pupil,2.7)
     arc = [(-20,-6,.1),(-17,-11,1.2),(-13,-14,2.3),(-8,-16,2.8),
            (-2,-17,2.7),(4,-17,2),(9,-15,.1)]
-    ink('Ice crescent',[(iris+side*x*.86,cy+y*.91,w*.7) for x,y,w in arc],0xA8FFF5,2.78)
+    ink('Ice crescent',[(iris+side*x*.86*radius,cy+y*.91*scale,w*.7) for x,y,w in arc],design.glint if design else 0xA8FFF5,2.78)
     jewel('Sun glint',iris-side*11,cy+10,5.6,5.3,[0xEFFBFF,0xFFFFFF],3.12)
     jewel('Snow light',iris-side*16.5,cy+2.5,1.42,1.42,[0xC9F7FF],3.12)
     star = [(0,0),(0,5),(1.2,1.4),(4.4,0),(1.2,-1.4),(0,-5),(-1.2,-1.4),(-4.4,0),(-1.2,1.4)]
@@ -283,13 +301,17 @@ def face_marks(out, side):
 
     ink('Lower lid',[(x,lower(x),.4+1.9*(i/48)**1.4) for i,x in enumerate(xs)],0x553E60,3.4,'liner')
     lash = [(x,upper(x)+1.2,.3+8*sin(i*pi/48)**.8+3*i/48) for i,x in enumerate(xs[:37])]
-    lash.extend([(at(.86),cy+23.5,10),(at(.98),cy+23,7),
-                 (at(1.11),cy+24.5,3),(at(1.22),cy+28,.1)])
-    ink('Ink',lash,INK,4.3,'lash')
+    dy = (tilt-6)*.86 + (scale-1)*20
+    lash.extend([(at(.86),cy+23.5+dy,10),(at(.98),cy+23+dy,7),
+                 (at(1.11),cy+24.5+dy,3),(at(1.22),cy+28+dy,.1)])
+    ink('Ink',lash,dark,4.3,'lash')
     outer = [(.72,24,5),(.81,20,6),(.89,16,7),(.948,11,6.8),
              (.985,6,4.5),(.993,2,3),(.978,-2,1.4),(.937,-5,.1)]
-    rim = [(at(u)+w*width,cy+y) for w in (-.5,.5) for u,y,width in outer]
-    sheet('Outer lid',rim,grid(len(outer),2,False),INK,3.62,'corner')
+    rim = [(at(u)+w*width,cy+y*scale+(tilt-6)*u) for w in (-.5,.5) for u,y,width in outer]
+    sheet('Outer lid',rim,grid(len(outer),2,False),dark,3.62,'corner')
+    if design:
+        design.marks(ink,sheet,side)
+        return
     ink('Brow',[(36,1387,1),(51,1393,5),(67,1397,5.4),(79,1397,4.6),
                 (90,1395,3),(103,1390,.5)],0x365280,2.1,'brow')
     for i in range(3):

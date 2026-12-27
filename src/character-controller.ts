@@ -54,6 +54,10 @@ const scratchRootWorld = new THREE.Vector3();
 const scratchRootDir = new THREE.Vector3();
 const scratchInvRoot = new THREE.Matrix4();
 const scratchRelMatrix = new THREE.Matrix4();
+const down = new THREE.Vector3(0, -1, 0);
+const up = new THREE.Vector3(0, 1, 0);
+const rayStart = new THREE.Vector3();
+const rayNormalMatrix = new THREE.Matrix3();
 
 interface RootMotionData {
   duration: number;
@@ -164,6 +168,45 @@ const REACTION_CANDIDATES: Record<ReactionKind, readonly string[]> = {
   relaxed: ['relaxed', 'calm', 'neutral'],
 };
 
+// A parsed VRMA contains source tracks, not a rig. Retarget a fresh clip for
+// each actor, retaining only the shared source for this configuration's lifetime.
+type AnimationSource = { promise: Promise<VRMAnimation[]>; retryAt?: number };
+const animationsByConfig = new WeakMap<DemoConfig, Map<string, AnimationSource>>();
+
+function configuredAnimation(config: DemoConfig, url: string): Promise<VRMAnimation[]> {
+  let cache = animationsByConfig.get(config);
+  if (!cache) animationsByConfig.set(config, cache = new Map());
+  const pending = cache.get(url);
+  if (pending && (pending.retryAt === undefined || pending.retryAt > Date.now())) return pending.promise;
+  const loader = new GLTFLoader();
+  loader.register(parser => new VRMAnimationLoaderPlugin(parser));
+  const task = loader.loadAsync(url).then(({ userData }) => {
+    if (!userData.vrmAnimations?.length) throw new Error('文件中没有有效的 VRMA 动画');
+    return userData.vrmAnimations as VRMAnimation[];
+  }).catch(error => {
+    // A host can intentionally omit optional clips. Avoid a burst of identical 404s
+    // on a party invitation, but let a later load pick up newly uploaded files.
+    if (error?.response?.status === 404) source.retryAt = Date.now() + 10000;
+    else cache.delete(url);
+    throw error;
+  });
+  const source: AnimationSource = { promise: task };
+  cache.set(url, source);
+  return task;
+}
+
+/** Start downloads before park construction. Handle each optional file immediately,
+ * including failures that settle before the VRM has finished decoding. */
+export function requestAnimations(config: DemoConfig) {
+  return Object.entries(config.animations ?? {}).filter(([, settings]) => settings?.url).map(([state, settings]) => ({
+    state, settings,
+    source: configuredAnimation(config, settings.url).catch(error => {
+      console.warn(`VRMA 载入失败 [${state}]`, settings.url, error);
+      return null;
+    }),
+  }));
+}
+
 export class CharacterController {
   readonly id = `char-${nextCharacterSeq++}`;
   displayName = '角色';
@@ -212,7 +255,7 @@ export class CharacterController {
   private cursorMovementIntent = false;
   private intentInitialized = false;
   private manipulationOrigin: THREE.Vector3 | null = null;
-  private worldMeshes: THREE.Mesh[] = [];
+  private world: CollisionWorld = { meshes: [] };
   loaded = false;
   grounded = false;
   motionState: MotionState = 'idle';
@@ -353,7 +396,7 @@ export class CharacterController {
     this.vrm?.humanoid.update();
   }
 
-  async loadFile(file: File, source: 'local' | 'guide' = 'local'): Promise<void> {
+  async loadFile(file: File, source: 'local' | 'guide' = 'local', pending?: ReturnType<typeof requestAnimations>): Promise<void> {
     const objectUrl = URL.createObjectURL(file);
     try {
       const loader = new GLTFLoader();
@@ -415,7 +458,7 @@ export class CharacterController {
       this.procedural?.configureCrawlContacts(contacts.crawl);
       if (this.procedural) this.procedural.relaxedStance = source === 'guide';
       this.locomotionStyle = getDefaultVrmaLocomotionStyle(this.config.animations);
-      await this.loadAnimations(nextVrm);
+      await this.loadAnimations(nextVrm, pending);
       if (this.vrm !== nextVrm) return;
       this.loaded = true;
       this.setMotionState('idle', true);
@@ -518,7 +561,7 @@ export class CharacterController {
     if (this.locomotionStyle === style) return;
     const lookupId = getVrmaAnimationKey(style, this.config.animations) ?? style;
     const nextHeight = this.capsuleHeight * (LOCOMOTION_STYLES.find(item => item.id === lookupId)?.capsuleScale ?? 1);
-    if (nextHeight > this.effectiveHeight && !this.hasHeadroom(this.position, nextHeight, this.worldMeshes)) {
+    if (nextHeight > this.effectiveHeight && !this.hasHeadroom(this.position, nextHeight, this.world.meshes)) {
       this.toast('头顶空间不足，请先离开低矮通道再起身', true);
       return;
     }
@@ -585,17 +628,18 @@ export class CharacterController {
     if (this.capsuleDebug) this.capsuleDebug.visible = visible;
   }
 
-  update(deltaSeconds: number, camera: THREE.Camera, cursorPosition: THREE.Vector3 | null, world: CollisionWorld, observer?: THREE.Vector3): void {
+  update(deltaSeconds: number, camera: THREE.Camera, cursorPosition: THREE.Vector3 | null, world: CollisionWorld, observer?: THREE.Vector3, portrait = false): void {
     if (!this.loaded) return;
-    this.worldMeshes = world.meshes;
+    this.world = world;
     const delta = Math.min(Math.max(deltaSeconds, 0), 0.05);
     if (this.frozen) {
       this.vrm?.update(delta);
       return;
     }
     const manualInputCheck = this.joystick.length() > 0.08;
-    if (this.sitting && manualInputCheck) this.standUp();
-    if (this.sitting && !this.manipulating) {
+    if (!portrait && this.sitting && manualInputCheck) this.standUp();
+    // An arranged photograph keeps idle animation alive without advancing physics, seating or navigation.
+    if (portrait || (this.sitting && !this.manipulating)) {
       this.restoreHeadOverlay();
       this.restoreSeatedPosture();
       this.armSpread?.restore();
@@ -606,7 +650,7 @@ export class CharacterController {
       if (!this.previewAction && !this.currentAction) {
         this.procedural?.update(delta, 'walk', false, true, 0, false);
       }
-      this.applySeatedPosture();
+      if (!portrait) this.applySeatedPosture();
       this.poseApplier?.(name => this.getBone(name), this.poseBasis, false);
       this.applyArmSpread();
       this.applyHeadNodOverlay();
@@ -700,7 +744,7 @@ export class CharacterController {
           const remaining = target && this.navigationMode === 'direct' ? Math.max(0, Math.hypot(target.x - this.position.x, target.z - this.position.z) - stopDistance * 0.5) : Infinity;
           this.applyHorizontalMovement(direction.normalize(), Math.min(speed * delta, remaining), delta, world);
         }
-        this.applyGravity(delta, world);
+        this.applyGravity(delta);
       }
     }
     if (this.manipulating && this.mode === 'manual' && !this.route) this.movementIntent = this.joystick.length() > 0.08;
@@ -739,11 +783,11 @@ export class CharacterController {
         if (stepDist > 1e-6) {
           const clampedDist = Math.min(stepDist, rootMotionRemaining);
           scratchRootDir.set(scratchRootWorld.x / stepDist, 0, scratchRootWorld.z / stepDist);
-          if (!this.isBlocked(scratchRootDir, clampedDist, world.meshes)) {
+          if (!this.isBlocked(scratchRootDir, clampedDist, world)) {
             this.position.addScaledVector(scratchRootDir, clampedDist);
             reportedSpeed = delta > 0 ? clampedDist / delta : 0;
             if (this.grounded) {
-              const groundY = this.findGroundHeight(world.meshes);
+              const groundY = this.findGroundHeight();
               if (groundY !== null && Math.abs(groundY - this.position.y) <= this.config.character.maxStepHeightMeters + 0.05) {
                 this.position.y = groundY;
               }
@@ -980,7 +1024,7 @@ export class CharacterController {
   }
 
   private applyHorizontalMovement(direction: THREE.Vector3, distance: number, delta: number, world: CollisionWorld): void {
-    if (!this.isBlocked(direction, distance, world.meshes)) this.position.addScaledVector(direction, distance);
+    if (!this.isBlocked(direction, distance, world)) this.position.addScaledVector(direction, distance);
     this.turnToward(direction, delta);
   }
 
@@ -993,7 +1037,9 @@ export class CharacterController {
     this.root.rotation.y += Math.atan2(Math.sin(difference), Math.cos(difference)) * Math.min(1, this.config.character.turnSpeed * delta);
   }
 
-  private isBlocked(direction: THREE.Vector3, distance: number, meshes: THREE.Mesh[]): boolean {
+  private isBlocked(direction: THREE.Vector3, distance: number, world: CollisionWorld): boolean {
+    // Include the entire swept volume plus the five headroom rays at the destination.
+    const meshes = world.nearby?.(this.position, distance + 2 * this.capsuleRadius) ?? world.meshes;
     if (!meshes.length) return false;
     const destination = this.position.clone().addScaledVector(direction, distance + this.capsuleRadius);
     if (!this.hasHeadroom(destination, this.effectiveHeight, meshes)) return true;
@@ -1005,13 +1051,13 @@ export class CharacterController {
     const lateral = new THREE.Vector3(-direction.z, 0, direction.x).multiplyScalar(this.capsuleRadius * 0.72);
     for (const height of samples) {
       for (const offset of [-1, 0, 1]) {
-        const origin = this.position.clone().add(new THREE.Vector3(0, height, 0)).addScaledVector(lateral, offset);
-        this.raycaster.set(origin, direction);
+        rayStart.copy(this.position).addScaledVector(lateral, offset).y += height;
+        this.raycaster.set(rayStart, direction);
         this.raycaster.near = 0;
         this.raycaster.far = distance + this.capsuleRadius;
         const hit = this.raycaster.intersectObjects(meshes, false)[0];
         if (!hit || !hit.face) continue;
-        const normalMatrix = new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld);
+        const normalMatrix = rayNormalMatrix.getNormalMatrix(hit.object.matrixWorld);
         const normal = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize();
         if (Math.abs(normal.y) < 0.72) return true;
       }
@@ -1024,16 +1070,16 @@ export class CharacterController {
     const clearance = this.config.character.maxStepHeightMeters + 0.04;
     this.raycaster.far = Math.max(0, height - clearance);
     for (const [x, z] of [[0, 0], [this.capsuleRadius * 0.7, 0], [-this.capsuleRadius * 0.7, 0], [0, this.capsuleRadius * 0.7], [0, -this.capsuleRadius * 0.7]]) {
-      this.raycaster.set(new THREE.Vector3(position.x + x, position.y + clearance, position.z + z), new THREE.Vector3(0, 1, 0));
+      this.raycaster.set(rayStart.set(position.x + x, position.y + clearance, position.z + z), up);
       if (this.raycaster.intersectObjects(meshes, false).length) return false;
     }
     return true;
   }
 
-  private applyGravity(delta: number, world: CollisionWorld): void {
+  private applyGravity(delta: number): void {
     this.velocityY -= this.config.character.gravityMetersPerSecondSquared * delta;
     const nextY = this.position.y + this.velocityY * delta;
-    const groundY = this.findGroundHeight(world.meshes);
+    const groundY = this.findGroundHeight();
     if (groundY !== null && nextY <= groundY + this.config.character.maxStepHeightMeters && this.velocityY <= 0) {
       this.position.y = groundY;
       this.velocityY = 0;
@@ -1044,29 +1090,30 @@ export class CharacterController {
     }
   }
 
-  private findGroundHeight(meshes: THREE.Mesh[]): number | null {
-    const origin = this.position.clone();
+  private findGroundHeight(): number | null {
+    const origin = rayStart.copy(this.position);
     origin.y += this.capsuleHeight + 0.5;
     const limit = this.position.y + this.config.character.maxStepHeightMeters + 0.05;
-    return this.findWalkableSurface(meshes, origin, this.capsuleHeight + 3, limit)?.height ?? null;
+    return this.findWalkableSurface(origin, this.capsuleHeight + 3, limit)?.height ?? null;
   }
 
   private findFootSurface(point: THREE.Vector3): FootSurface | null {
     const reach = this.config.character.maxStepHeightMeters + 0.05;
-    const origin = point.clone();
+    const origin = rayStart.copy(point);
     origin.y = Math.min(point.y + reach, this.position.y + reach);
     const bottom = Math.max(point.y - reach, this.position.y - reach);
-    return this.findWalkableSurface(this.worldMeshes, origin, origin.y - bottom, origin.y);
+    return this.findWalkableSurface(origin, origin.y - bottom, origin.y);
   }
 
-  private findWalkableSurface(meshes: THREE.Mesh[], origin: THREE.Vector3, distance: number, limit: number): FootSurface | null {
+  private findWalkableSurface(origin: THREE.Vector3, distance: number, limit: number): FootSurface | null {
+    const meshes = this.world.nearby?.(origin, 0) ?? this.world.meshes;
     if (!meshes.length || distance <= 0) return null;
-    this.raycaster.set(origin, new THREE.Vector3(0, -1, 0));
+    this.raycaster.set(origin, down);
     this.raycaster.near = 0;
     this.raycaster.far = distance;
     for (const hit of this.raycaster.intersectObjects(meshes, false)) {
       if (!hit.face) continue;
-      const normalMatrix = new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld);
+      const normalMatrix = rayNormalMatrix.getNormalMatrix(hit.object.matrixWorld);
       const normal = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize();
       if (normal.y > 0.35 && hit.point.y <= limit) return { height: hit.point.y, normal };
     }
@@ -1145,15 +1192,26 @@ export class CharacterController {
     return clip;
   }
 
-  private async loadAnimations(vrm: VRM): Promise<void> {
-    const loader = new GLTFLoader();
-    loader.register(parser => new VRMAnimationLoaderPlugin(parser));
-    await Promise.all(Object.entries(this.config.animations ?? {}).map(async ([state, settings]) => {
-      if (!settings?.url) return;
+  private async loadAnimations(vrm: VRM, pending = requestAnimations(this.config)): Promise<void> {
+    await Promise.all(pending.map(async ({ state, settings, source }) => {
       try {
-        const gltf = await loader.loadAsync(settings.url);
-        if (this.vrm !== vrm) return;
-        const clip = this.createClip(gltf.userData.vrmAnimations, vrm);
+        const animations = await source;
+        if (!animations || this.vrm !== vrm) return;
+        const clip = this.createClip(animations, vrm);
+        // A hips-only or expression-only configured motion leaves an unkeyed arm
+        // in the VRM T-pose. Add a rest track only to the guide's private clip.
+        if (this.procedural?.relaxedStance) {
+          const basis = this.poseBasis;
+          const inverse = basis.clone().invert();
+          for (const side of ['left', 'right'] as const) {
+            const bone = vrm.humanoid.getNormalizedBoneNode(`${side}UpperArm`);
+            if (!bone || animations[0].humanoidTracks.rotation.has(`${side}UpperArm`)) continue;
+            const sign = side === 'left' ? 1 : -1;
+            const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(.08, .02, -sign * 1.21));
+            q.premultiply(basis).multiply(inverse);
+            clip.tracks.push(new THREE.QuaternionKeyframeTrack(bone.name + '.quaternion', [0], q.toArray()));
+          }
+        }
         this.registerAnimationClip(state, clip, settings);
       } catch (error) {
         console.warn(`VRMA 载入失败 [${state}]`, settings.url, error);

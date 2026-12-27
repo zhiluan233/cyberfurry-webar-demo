@@ -227,12 +227,15 @@ export class AtmosphereController {
     this.fillLight.intensity = this.rimLightEnabled ? 0.85 : fill[this.preset];
   }
 
-  setVisualFilter(filter: VisualFilter, canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer): void {
+  get pixelScale(): number {
+    return VISUAL_FILTERS.find(item => item.id === this.filter)?.pixelScale ?? 1;
+  }
+
+  setVisualFilter(filter: VisualFilter, canvas: HTMLCanvasElement): void {
     this.filter = filter;
     const spec = VISUAL_FILTERS.find(f => f.id === filter) ?? VISUAL_FILTERS[0];
     canvas.style.filter = spec.css;
     canvas.style.imageRendering = filter === 'retro' ? 'pixelated' : '';
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * spec.pixelScale);
   }
 
   updateShadowFollow(focus: THREE.Vector3, cameraPos: THREE.Vector3, time = 0): void {

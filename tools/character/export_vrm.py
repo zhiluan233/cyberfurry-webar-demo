@@ -3,6 +3,7 @@
 Run with Blender 4.2 --background --factory-startup --python-exit-code 1 --python
 tools/character/export_vrm.py. No VRM extension or external Python packages needed.
 """
+import argparse
 import json
 import math
 import struct
@@ -19,8 +20,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
-MODEL = ROOT / "public/assets/models/yuki.vrm"
-SOURCE = ROOT / "dist/character/yuki.blend"
 PRESETS = set("happy angry sad relaxed surprised aa ih ou ee oh blink blinkLeft blinkRight "
               "lookUp lookDown lookLeft lookRight neutral".split())
 HEAD_BONES = {"head", "leftEye", "rightEye", "jaw"}
@@ -67,9 +66,9 @@ def blender(xyz):
     return x, -z, y
 
 
-def make_rig():
-    arm = bpy.data.armatures.new("Yuki · Humanoid")
-    rig = bpy.data.objects.new("Yuki", arm)
+def make_rig(name):
+    arm = bpy.data.armatures.new(name + " · Humanoid")
+    rig = bpy.data.objects.new(name, arm)
     bpy.context.collection.objects.link(rig)
     bpy.context.view_layer.objects.active = rig
     rig.select_set(True)
@@ -263,24 +262,39 @@ def skin(mesh):
     return joints, packed.astype(np.uint8)
 
 
-def evaluate(obj, batch):
+def evaluate(obj, batch, cage=False):
     """Sample Blender's Catmull-Clark result in bind pose, before adding the armature."""
     depsgraph = bpy.context.evaluated_depsgraph_get()
     evaluated = obj.evaluated_get(depsgraph)
     mesh = evaluated.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
     mesh.calc_loop_triangles()
-    triangles = array(mesh.loop_triangles, "loops", 3, np.int32)
-    vertex_ids = array(mesh.loops, "vertex_index", 1, np.int32)
-    normals = array(mesh.corner_normals, "vector", 3)
-    # Split vertices only at a hard normal seam. Retain the original vertex index
-    # for each split so a wink, a blend weight or a colour never tears the seam.
-    pairs = np.column_stack((vertex_ids, np.rint(normals * 100000).astype(np.int32)))
-    _, unique, reverse = np.unique(pairs, axis=0, return_index=True, return_inverse=True)
-    source = vertex_ids[unique, 0]
-    positions = world(array(mesh.vertices, "co", 3))[source]
+    coords = array(mesh.vertices, "co", 3)
+    if cage:
+        # Catmull-Clark keeps the cage vertices first. Retain their limit
+        # positions, skin and smooth normals, but omit the extra edge/face
+        # points. Never collapse expression drawings or hard trim seams.
+        control = obj.data
+        control.calc_loop_triangles()
+        source = np.arange(len(control.vertices))
+        error = np.linalg.norm(coords[source] - array(control.vertices, "co", 3), axis=1)
+        if error.max() > .055:
+            raise ValueError(f"Unexpected subdivision vertex order in {obj.name}: {error.max()}")
+        indices = array(control.loop_triangles, "vertices", 3, np.int32).ravel()
+        normal = world(array(mesh.vertices, "normal", 3)[source])
+    else:
+        triangles = array(mesh.loop_triangles, "loops", 3, np.int32)
+        vertex_ids = array(mesh.loops, "vertex_index", 1, np.int32)
+        normals = array(mesh.corner_normals, "vector", 3)
+        # Split vertices only at a hard normal seam. Retain the original vertex index
+        # for each split so a wink, a blend weight or a colour never tears the seam.
+        pairs = np.column_stack((vertex_ids, np.rint(normals * 100000).astype(np.int32)))
+        _, unique, reverse = np.unique(pairs, axis=0, return_index=True, return_inverse=True)
+        source = vertex_ids[unique, 0]
+        indices = reverse[triangles].ravel()
+        normal = world(normals[unique])
+    positions = world(coords)[source]
     colors = array(mesh.color_attributes["Pigment"].data, "color", 4)
     joints, weights = skin(mesh)
-    normal = world(normals[unique])
     normal[np.linalg.norm(normal, axis=1) < .5] = (0, 0, 1)
     attributes = {
         "POSITION": positions,
@@ -300,17 +314,18 @@ def evaluate(obj, batch):
         morphs[key] = world(array(shape.vertices, "co", 3))[source] - positions
         evaluated.to_mesh_clear()
         target.value = 0
-    return attributes, reverse[triangles].ravel(), morphs
+    return attributes, indices, morphs
 
 
 class Avatar:
     """Pack Blender's evaluated geometry directly into a single GLB buffer."""
-    def __init__(self):
+    def __init__(self, name, label):
         self.binary = bytearray()
+        self.label = label
         self.document = {
             "asset": {"version": "2.0", "generator": "CyberFurry / Blender " + bpy.app.version_string},
             "scene": 0, "scenes": [{"nodes": [0]}],
-            "nodes": [{"name": "Yuki", "children": [1]}],
+            "nodes": [{"name": name, "children": [1]}],
             "meshes": [], "materials": [], "accessors": [], "bufferViews": [],
             "extensionsUsed": ["VRMC_vrm"],
         }
@@ -415,7 +430,7 @@ class Avatar:
                 expressions[kind][key]["overrideBlink"] = "blend"
         self.document["extensions"] = {"VRMC_vrm": {
             "specVersion": "1.0",
-            "meta": {"name": "雪岚", "authors": ["CyberFurry"], "version": "1.0",
+            "meta": {"name": self.label, "authors": ["CyberFurry"], "version": "1.0",
                      "licenseUrl": "https://vrm.dev/licenses/1.0/"},
             "humanoid": {"humanBones": {k: {"node": v} for k, v in self.node_ids.items() if k != "tail"}},
             "firstPerson": {"meshAnnotations": self.layers},
@@ -437,29 +452,72 @@ def main():
     import outfit
     import portrait
 
+    parser = argparse.ArgumentParser()
+    labels = {'yuki': '雪岚', 'natsu': '栀夏', 'luna': '铃月', 'yan': '青砚'}
+    parser.add_argument('--avatar', default='yuki', choices=labels)
+    parser.add_argument('--compact-only', action='store_true')
+    args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
+    slug = args.avatar
+    display_name = labels[slug]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.save_version = 0
     character = Character()
-    outfit.build(character)
-    portrait.build(character)
-    rig = make_rig()
+    if slug == 'yuki':
+        outfit.build(character)
+        portrait.build(character)
+    else:
+        import cast_portraits as faces
+        import cast_outfits as wardrobe
+        design, suit = {
+            'natsu': (faces.Natsu, wardrobe.Mariner),
+            'luna': (faces.Luna, wardrobe.Astronomer),
+            'yan': (faces.Yan, wardrobe.Warden),
+        }[slug]
+        face = design()
+        wardrobe.uniform(character, suit())
+        portrait.cheeks(character, face)
+        for s in [-1,1]:
+            portrait.face_marks(character, s, face)
+            face.ears(character, s)
+        face.hair(character)
+        face.tail(character)
+    rig = make_rig(slug.title())
     materials = {mode: material(mode) for mode in (False, True)}
     groups = defaultdict(list)
+    compact = defaultdict(list)
     for (head, unlit, animated, subdiv), batch in character.batches.items():
         label = ("Head" if head else "Body") + (" · Expressions" if animated else " · Base")
         obj = batch.make_object(rig, materials[unlit], label, subdiv)
-        groups[head, unlit, animated].append(evaluate(obj, batch))
+        part = None
+        if not args.compact_only or not subdiv or animated:
+            part = evaluate(obj, batch)
+            groups[head, unlit, animated].append(part)
+        if subdiv and not animated:
+            modifier = obj.modifiers["Surface"]
+            modifier.levels = max(1, subdiv - 1)
+            bpy.context.view_layer.update()
+            part = evaluate(obj, batch, cage=subdiv == 1)
+            modifier.levels = subdiv
+        compact[head, unlit, animated].append(part)
         # Non-deforming selection sets in the working file only. Create them
         # after skin export so they never compete with bone influences.
         for part, indices in batch.selections.items():
             obj.vertex_groups.new(name="Select · " + part).add(indices, 1, "REPLACE")
         obj.modifiers.new("Skin", "ARMATURE").object = rig
 
-    avatar = Avatar()
-    for (head, unlit, _), parts in groups.items():
-        avatar.add_mesh(head, unlit, parts)
-    SOURCE.parent.mkdir(parents=True, exist_ok=True)
-    MODEL.parent.mkdir(parents=True, exist_ok=True)
+    def export(batches, filename):
+        avatar = Avatar(slug.title(), display_name)
+        for (head, unlit, _), parts in batches.items():
+            avatar.add_mesh(head, unlit, parts)
+        path = ROOT / "public/assets/models" / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        avatar.write(path)
+
+    export(compact, slug + ".mobile.vrm")
+    if args.compact_only:
+        return
+    source = ROOT / "dist/character" / (slug + ".blend")
+    source.parent.mkdir(parents=True, exist_ok=True)
     rig.select_set(False)
     bpy.context.view_layer.update()
     for area in bpy.context.screen.areas:
@@ -470,8 +528,8 @@ def main():
             view.view_perspective = "ORTHO"
             view.view_distance = 2.4
             view.view_location = (0, 0, .87)
-    bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE), compress=True)
-    avatar.write(MODEL)
+    bpy.ops.wm.save_as_mainfile(filepath=str(source), compress=True)
+    export(groups, slug + ".vrm")
 
 
 if __name__ == "__main__":

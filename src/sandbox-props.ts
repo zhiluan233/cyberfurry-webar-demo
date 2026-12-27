@@ -188,6 +188,7 @@ export class BallToyManager {
       const b = this.balls.pop()!;
       this.root.remove(b.mesh);
       b.mesh.geometry.dispose();
+      (b.mesh.material as THREE.MeshStandardMaterial).map?.dispose();
       (b.mesh.material as THREE.Material).dispose();
     }
     this.spawnBall(new THREE.Vector3(1.6, 0.32, 1.4), '#ff8668', '#fff5e6', 0.28);

@@ -226,3 +226,78 @@ test('illustration hooks patch the installed Three.js standard light and output 
   }
   assert.notEqual(keys[0], keys[1], 'indoor and outdoor programs must not share a cache key');
 });
+
+test('all cast variants keep their rig, expressions, weights and retarget the same VRMA independently', async t => {
+  if (typeof ProgressEvent === 'undefined') {
+    globalThis.ProgressEvent = Event;
+    t.after(() => { delete globalThis.ProgressEvent; });
+  }
+  const { COMPANIONS } = await import('../src/companions.ts');
+  const config = JSON.parse(readFileSync(new URL('../public/config/character.json', import.meta.url)));
+  config.animations = { idle: hipClip(1.04) };
+  const fetch = t.mock.method(globalThis, 'fetch');
+  const clips = new Set();
+  const names = new Set();
+  for (const { id, name } of COMPANIONS) {
+    const sizes = [];
+    const triangles = [];
+    for (const suffix of ['', '.mobile']) {
+      const file = readFileSync(new URL('../public/assets/models/' + id + suffix + '.vrm', import.meta.url));
+      sizes.push(file.length);
+      const controller = new CharacterController(new THREE.Scene(), config, () => {});
+      await controller.loadFile(new File([file], name + '.vrm'), 'guide');
+      assert.ok(controller.loaded, id);
+      const vrm = controller.vrmInstance;
+      names.add(vrm.meta.name);
+      assert.ok(vrm.scene.getObjectByName('tail'));
+      for (const bone of Object.values(VRMRequiredHumanBoneName)) assert.ok(controller.getRawBone(bone), id + ' ' + bone);
+      for (const key of ['blink','aa','surprised','happy','angry']) assert.ok(vrm.expressionManager.getExpression(key)?.binds.length, id + ' ' + key);
+      const tick = onFloor(controller);
+      for (let i = 0; i < 30; i++) tick();
+      assert.equal(controller.currentActionKey, 'idle');
+      for (const side of ['left', 'right']) {
+        const palm = controller.getBone(side+'Hand').getWorldPosition(new THREE.Vector3());
+        const arm = controller.getBone(side+'UpperArm').getWorldPosition(new THREE.Vector3());
+        assert.ok(palm.y < arm.y - .16, id+' relaxed arms for a hips-only configured clip');
+      }
+      const clip = controller.currentAction.getClip();
+      assert.ok(!clips.has(clip));
+      clips.add(clip);
+      let count = 0;
+      vrm.scene.traverse(mesh => {
+        if (!mesh.isSkinnedMesh) return;
+        const attr = mesh.geometry.attributes;
+        const weights = attr.skinWeight;
+        assert.equal(weights.count, attr.position.count);
+        for (let i = 0; i < weights.count; i++) {
+          const sum = weights.getX(i) + weights.getY(i) + weights.getZ(i) + weights.getW(i);
+          assert.ok(Math.abs(sum - 1) < .001, id + ' normalized weights');
+        }
+        count += mesh.geometry.index.count / 3;
+      });
+      triangles.push(count);
+      controller.dispose();
+    }
+    assert.ok(sizes[1] < sizes[0] * .55, id + ' transfer');
+    assert.ok(triangles[1] > 20000 && triangles[1] < triangles[0] * .45, id + ' topology');
+  }
+  assert.equal(names.size, COMPANIONS.length);
+  const sources = fetch.mock.calls.map(c => c.arguments[0].url).filter(url => url?.startsWith('data:model/gltf+json'));
+  assert.equal(sources.length, 1, 'load a configured source once across characters');
+});
+
+
+test('contact shadows follow the active character and up to three loaded teammates without stale feet', () => {
+  const pipeline = new IllustrationMaterials();
+  const slots = Array.from({ length: 6 }, (_, i) => ({
+    controller: { loaded: i !== 1, position: new THREE.Vector3(i, 0, -i) },
+  }));
+  const { uFeet, uFootCount } = pipeline.outdoor;
+  pipeline.setContacts(slots[5].controller.position, slots);
+  assert.equal(uFootCount.value, 4);
+  assert.deepEqual([...uFeet.value], [5, 0, -5, 0, 0, -0, 2, 0, -2, 3, 0, -3]);
+  pipeline.setContacts(slots[0].controller.position, slots.slice(0, 2));
+  assert.equal(uFootCount.value, 1);
+  pipeline.setContacts(null, []);
+  assert.equal(uFootCount.value, 0);
+});
