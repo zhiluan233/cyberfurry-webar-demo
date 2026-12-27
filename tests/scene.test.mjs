@@ -23,6 +23,17 @@ function tick(character, camera, frames, collisionWorld = world) {
   for (let i = 0; i < frames; i += 1) character.update(1 / 60, camera, null, collisionWorld);
 }
 
+test('the park has one continuous sand surface at crossings and clear stone paving in the maze', () => {
+  const paths = nature.group.getObjectByName('Park paths');
+  const ray = new THREE.Raycaster();
+  for (const [x, z] of [[.27, 1.2], [1.4, 8.38], [8.24, .15], [-8.81, 10.34], [11.56, -5.71], [3.45, 7.52]]) {
+    ray.set(new THREE.Vector3(x, 1, z), new THREE.Vector3(0, -1, 0));
+    assert.equal(ray.intersectObject(paths).length, 1, [x, z].join(','));
+  }
+  ray.set(new THREE.Vector3(1.37, 1, -12.89), new THREE.Vector3(0, -1, 0));
+  assert.equal(ray.intersectObject(paths).length, 0);
+});
+
 test('the shared demonstration map includes every gait and every behavior', () => {
   for (const { id } of LOCOMOTION_STYLES.filter(style => style.id !== 'default')) {
     assert.ok(nature.stations.some(station => station.style === id), `missing gait ${id}`);

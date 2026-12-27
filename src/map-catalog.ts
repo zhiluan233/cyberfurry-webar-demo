@@ -35,7 +35,9 @@ export function landing(id: MapId) {
   return {
     x: camp ? .78 : id === 'hero-sanctuary' ? -.51 : 0,
     z: camp ? 1.53 : 1.2,
-    groupZ: camp ? 3.86 : 1.2,
+    // The portrait camera for four rows needs room behind the party.
+    // Stay inside the torii's crossbeam and in front of the camp benches.
+    groupZ: camp ? 5.05 : id === 'sakura-shrine' ? -2.2 : 1.2,
     cameraX: camp ? -.16 : id === 'hero-sanctuary' ? -.22 : 0,
   };
 }

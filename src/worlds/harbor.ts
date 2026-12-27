@@ -110,7 +110,7 @@ function cottage(a: Brush, position: Point, yaw: number, scale: number, color: n
         }
         a.at([1.02, 2.912, 0], 0, () => {
           a.box(edge, 0, 0, 0, 2.61, .14, 3.56);
-          for (let j = 0; j < 6; j++) a.box(j % 2 ? pitch : sunlit, -1.05 + j * .421, .107, 0, .43, .07, 3.55);
+          for (let j = 0; j < 6; j++) a.box(j % 2 ? pitch : sunlit, (j - 2.5) * .421, .107, 0, .419, .07, 3.55);
           for (let j = 0; j < 13; j++) a.box(crest, 0, .14, -1.7 + j * .28, 2.56, .054, .067);
         }, 1, 0, -.553);
       });
@@ -231,7 +231,7 @@ function pier(site: Site) {
       const b = new Brush();
       for (let i = 0; i < 9; i++) b.post(i % 2 ? 0x8c533b : 0xad6b42, 0, .055 + i * .107, 0, .41 + .045 * Math.sin(i / 8 * Math.PI), .11, 12);
       for (const y of [.13, .38, .81]) b.post(steel, 0, y, 0, .467, .061, 12);
-      b.post(rope, 0, .98, 0, .41, .058, 12);
+      b.post(rope, 0, .98, 0, .429, .058, 12);
       b.post(0x087287, 0, 1.13, 0, .16, .28, 10);
       b.oval(0xf1bc5d, 0, 1.28, 0, .145, .13, .145);
       const barrel = b.mesh('Harbor cask');

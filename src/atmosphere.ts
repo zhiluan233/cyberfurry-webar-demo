@@ -122,6 +122,8 @@ export class AtmosphereController {
   private readonly fillLight: THREE.DirectionalLight;
   private parkSky = true;
   private readonly shadowOffset = new THREE.Vector3();
+  private readonly shadowRight = new THREE.Vector3();
+  private readonly shadowUp = new THREE.Vector3();
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -136,9 +138,9 @@ export class AtmosphereController {
     this.sunlight.shadow.camera.bottom = -14;
     this.sunlight.shadow.camera.near = 1;
     this.sunlight.shadow.camera.far = 48;
-    this.sunlight.shadow.bias = -0.00016;
-    this.sunlight.shadow.normalBias = 0.012;
-    this.sunlight.shadow.radius = 1.7;
+    this.sunlight.shadow.camera.updateProjectionMatrix();
+    this.sunlight.shadow.bias = -0.00012;
+    this.sunlight.shadow.normalBias = 0.013;
     this.scene.add(this.sunlight.target);
 
     this.rimLight = new THREE.DirectionalLight(0xc2f0ff, 0);
@@ -200,7 +202,9 @@ export class AtmosphereController {
     this.sunlight.color.setHex(cfg.sunColor);
     this.sunlight.intensity = cfg.sunIntensity;
     this.shadowOffset.set(...cfg.sunPosition);
-    this.sunlight.position.copy(this.shadowOffset);
+    this.shadowRight.crossVectors(this.sunlight.shadow.camera.up, this.shadowOffset).normalize();
+    this.shadowUp.crossVectors(this.shadowOffset, this.shadowRight).normalize();
+    this.sunlight.position.copy(this.sunlight.target.position).add(this.shadowOffset);
     this.setParkSky(this.parkSky);
     if (this.skyDome) this.skyDome.visible = !inAR;
 
@@ -239,11 +243,16 @@ export class AtmosphereController {
   }
 
   updateShadowFollow(focus: THREE.Vector3, cameraPos: THREE.Vector3, time = 0): void {
-    // Snap focus to a 0.5m grid to prevent shadow edge shimmer while moving
-    const sx = Math.round(focus.x * 2) * 0.5;
-    const sz = Math.round(focus.z * 2) * 0.5;
-    this.sunlight.target.position.set(sx, 0, sz);
-    this.sunlight.position.set(sx + this.shadowOffset.x, this.shadowOffset.y, sz + this.shadowOffset.z);
+    // Quantize in the light's image plane. World-axis jumps re-rasterize every
+    // edge at a different subpixel phase whenever the actor crosses a grid cell.
+    const { camera, mapSize } = this.sunlight.shadow;
+    const dx = (camera.right - camera.left) / mapSize.x;
+    const dy = (camera.top - camera.bottom) / mapSize.y;
+    const x = focus.dot(this.shadowRight), y = focus.dot(this.shadowUp);
+    const center = this.sunlight.target.position.copy(focus)
+      .addScaledVector(this.shadowRight, Math.round(x / dx) * dx - x)
+      .addScaledVector(this.shadowUp, Math.round(y / dy) * dy - y);
+    this.sunlight.position.copy(center).add(this.shadowOffset);
     if (this.skyDome?.visible) {
       this.skyDome.position.copy(cameraPos);
       this.skyDome.update(time);

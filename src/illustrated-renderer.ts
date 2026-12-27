@@ -1,5 +1,54 @@
 import * as THREE from 'three';
+import { MToonMaterial } from '@pixiv/three-vrm';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+
+// Three rotates the PCF kernel with screen-space noise. That pattern crawls
+// over moving fur, eyes and scenery. Integrate a light-space 1:2:1 tent using
+// four hardware bilinear comparisons. Adjacent texel cells meet continuously.
+const stableShadow = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
+  /vec2 texelSize = vec2\( 1\.0 \) \/ shadowMapSize;[^}]+?\) \* 0\.2;/,
+  /* glsl */ `
+    vec2 p = shadowCoord.xy * shadowMapSize - .5;
+    vec2 f = fract(p);
+    vec2 center = floor(p) + .5;
+    vec2 a = 3. - 2. * f, b = 1. + 2. * f;
+    vec2 lo = (center + (f - 1.) / a) / shadowMapSize;
+    vec2 hi = (center + 1. + f / b) / shadowMapSize;
+    float z = shadowCoord.z;
+    #ifdef ACTOR_SHADOW
+    // A flat-topped 1:2:2:2:1 filter reduces the influence of individual
+    // shadow texels on thin folds and strands. The middle pair has equal
+    // weights at every subpixel phase, so its sample stays halfway between.
+    lo = (center - 2. + (2. - f) / a) / shadowMapSize;
+    vec2 mid = (center + .5) / shadowMapSize;
+    hi = (center + 2. + f / b) / shadowMapSize;
+    vec3 sx = vec3(a.x, 4., b.x), sy = vec3(a.y, 4., b.y);
+    shadow = dot(sy, vec3(
+      dot(sx, vec3(texture(shadowMap, vec3(lo, z)),
+                   texture(shadowMap, vec3(mid.x, lo.y, z)),
+                   texture(shadowMap, vec3(hi.x, lo.y, z)))),
+      dot(sx, vec3(texture(shadowMap, vec3(lo.x, mid.y, z)),
+                   texture(shadowMap, vec3(mid, z)),
+                   texture(shadowMap, vec3(hi.x, mid.y, z)))),
+      dot(sx, vec3(texture(shadowMap, vec3(lo.x, hi.y, z)),
+                   texture(shadowMap, vec3(mid.x, hi.y, z)),
+                   texture(shadowMap, vec3(hi, z))))
+    )) / 64.;
+    shadow = mix(1., shadow, .74);
+    #else
+    shadow = (
+      a.x * a.y * texture(shadowMap, vec3(lo, z)) +
+      b.x * a.y * texture(shadowMap, vec3(hi.x, lo.y, z)) +
+      a.x * b.y * texture(shadowMap, vec3(lo.x, hi.y, z)) +
+      b.x * b.y * texture(shadowMap, vec3(hi, z))
+    ) * .0625;
+    #endif
+    vec2 border = min(shadowCoord.xy, 1. - shadowCoord.xy);
+    shadow = mix(1., shadow, smoothstep(.005, .09, min(border.x, border.y)));
+  `,
+);
+
+const contactLimit = 10;
 
 // Keep Three's material maps, skinning, normal handling, light attenuation and PCF.
 // Only replace the diffuse response. The narrow terminator and wider highlight
@@ -72,14 +121,16 @@ const surfaceFinish = /* glsl */ `
       painted *= mix(vec3(1.0), skyLight, uDaylight);
     }
     // Find the nearest contact first. Overlapping shadows should never compound.
-    float nearest = 16.;
-    for (int i = 0; i < 4; i++) {
-      if (i >= uFootCount) break;
-      vec3 local = world - uFeet[i];
-      nearest = min(nearest, 8. * dot(local.xz, local.xz) + 12. * abs(local.y));
+    if (uFootCount > 0 && abs(world.y - uFootHeight.x) < uFootHeight.y) {
+      float nearest = 16.;
+      for (int i = 0; i < ${contactLimit}; i++) {
+        if (i >= uFootCount) break;
+        vec3 local = world - uFeet[i];
+        nearest = min(nearest, 8. * dot(local.xz, local.xz) + 12. * abs(local.y));
+      }
+      float contactShade = exp(-nearest);
+      painted *= vec3(1.0) - vec3(0.49, 0.48, 0.36) * contactShade;
     }
-    float contactShade = exp(-nearest);
-    painted *= vec3(1.0) - vec3(0.49, 0.48, 0.36) * contactShade;
   #endif
   outgoingLight = mix(outgoingLight, painted, uIllustration);
 `;
@@ -123,19 +174,27 @@ export class IllustrationMaterials {
   readonly actorFill = { value: 0 };
   readonly outdoor = {
     uTime: { value: 0 }, uLightMap: { value: lightMap() },
-    uFeet: { value: new Float32Array(12) }, uFootCount: { value: 0 }, uDaylight: { value: 1 },
+    uFootHeight: { value: new THREE.Vector2() },
+    uFeet: { value: new Float32Array(contactLimit * 3) }, uFootCount: { value: 0 }, uDaylight: { value: 1 },
   };
   private readonly prepared = new WeakSet<THREE.Material>();
 
-  /** The active actor gets the first spot when a scene contains more than four people. */
+  /** The active actor gets the first spot when a scene contains more than ten people. */
   setContacts(active: THREE.Vector3 | null, slots: readonly { controller: { loaded: boolean; position: THREE.Vector3 } }[]) {
     const data = this.outdoor.uFeet.value;
     let count = 0;
     if (active) active.toArray(data, count++ * 3);
     for (const { controller } of slots) {
-      if (count >= 4) break;
+      if (count >= contactLimit) break;
       if (controller.loaded && controller.position !== active) controller.position.toArray(data, count++ * 3);
     }
+    // Skip the contact loop on distant scenery above/below the whole party.
+    let bottom = count ? data[1] : 0, top = bottom;
+    for (let i = 1; i < count; i++) {
+      bottom = Math.min(bottom, data[i*3 + 1]);
+      top = Math.max(top, data[i*3 + 1]);
+    }
+    this.outdoor.uFootHeight.value.set((bottom + top) * .5, (top - bottom) * .5 + .78);
     this.outdoor.uFootCount.value = count;
   }
 
@@ -143,7 +202,8 @@ export class IllustrationMaterials {
     root.traverse(node => {
       if (!(node instanceof THREE.Mesh)) return;
       for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
-        if (!(mat instanceof THREE.MeshStandardMaterial) || mat.userData.skipNPR || this.prepared.has(mat)) continue;
+        const standard = mat instanceof THREE.MeshStandardMaterial;
+        if ((!standard && !(mat instanceof MToonMaterial)) || mat.userData.skipNPR || this.prepared.has(mat)) continue;
         this.prepared.add(mat);
         const original = mat.onBeforeCompile;
         const key = mat.customProgramCacheKey();
@@ -152,6 +212,9 @@ export class IllustrationMaterials {
         const actor = !!node.userData.characterId;
         mat.onBeforeCompile = (shader, renderer) => {
           original.call(mat, shader, renderer);
+          const shadow = actor ? '#define ACTOR_SHADOW\n' + stableShadow : stableShadow;
+          shader.fragmentShader = shader.fragmentShader.replace('#include <shadowmap_pars_fragment>', shadow);
+          if (!standard) return;
           shader.uniforms.uIllustration = this.amount;
           if (actor) {
             shader.uniforms.uActorFill = this.actorFill;
@@ -159,13 +222,15 @@ export class IllustrationMaterials {
           }
           if (portrait) {
             const rest = 'varying vec3 vRestPosition;\n';
-            shader.vertexShader = rest + shader.vertexShader.replace('#include <begin_vertex>',
-              '#include <begin_vertex>\nvRestPosition = position;');
+            const fit = mat.userData.portraitRest ?? [1, 1, 1, 1.35];
+            shader.uniforms.uPortraitRest = { value: new THREE.Vector4(...fit) };
+            shader.vertexShader = rest + 'uniform vec4 uPortraitRest;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+              '#include <begin_vertex>\nvRestPosition = (position - vec3(0.,uPortraitRest.w,0.)) / uPortraitRest.xyz + vec3(0.,1.35,0.);');
             shader.fragmentShader = '#define SNOW_FOX_PORTRAIT\n' + rest + shader.fragmentShader;
           }
           if (ground) {
             Object.assign(shader.uniforms, this.outdoor);
-            shader.fragmentShader = '#define PARK_LIGHT\nuniform sampler2D uLightMap;\nuniform float uTime, uDaylight;\nuniform int uFootCount; uniform vec3 uFeet[4];\n' + shader.fragmentShader;
+            shader.fragmentShader = `#define PARK_LIGHT\nuniform sampler2D uLightMap;\nuniform float uTime, uDaylight;\nuniform int uFootCount; uniform vec2 uFootHeight; uniform vec3 uFeet[${contactLimit}];\n` + shader.fragmentShader;
           }
           shader.fragmentShader = shader.fragmentShader
             .replace('#include <lights_physical_pars_fragment>', 'uniform float uIllustration;\n' + lighting)
@@ -204,9 +269,30 @@ const composite = /* glsl */ `
     return smoothstep(0.005, 0.06, dz) * (1.0 - smoothstep(0.09, 0.42, dz));
   }
 
+  // Estimate the edge tangent from the four corners, then sample *along*
+  // the line. A derivative threshold alone depends on the pixel's 2x2 quad,
+  // which makes a one-pixel eyelash change weight on alternate frames.
+  vec3 smoothLine(vec3 center) {
+    const vec3 luminance = vec3(.21, .72, .07);
+    vec2 o = uPixel * .72;
+    vec3 tr = textureLod(uScene, vUv + o, 0.).rgb;
+    vec3 bl = textureLod(uScene, vUv - o, 0.).rgb;
+    vec3 tl = textureLod(uScene, vUv + vec2(-o.x, o.y), 0.).rgb;
+    vec3 br = textureLod(uScene, vUv + vec2(o.x, -o.y), 0.).rgb;
+    vec4 l = vec4(dot(tr, luminance), dot(bl, luminance), dot(tl, luminance), dot(br, luminance));
+    float c = dot(center, luminance);
+    vec2 low = min(l.xy, l.zw), high = max(l.xy, l.zw);
+    float range = max(c, max(high.x, high.y)) - min(c, min(low.x, low.y));
+    if (range < .035) return center;
+    vec2 d = vec2(l.y + l.w - l.x - l.z, l.x + l.w - l.y - l.z);
+    vec2 stepUV = uPixel * d * (.89 / max(.065, max(abs(d.x), abs(d.y))));
+    vec3 along = (textureLod(uScene, vUv + stepUV, 0.).rgb + textureLod(uScene, vUv - stepUV, 0.).rgb) * .5;
+    vec3 local = (tr + bl + tl + br) * .25;
+    return mix(center, mix(along, local, .25), .62 * smoothstep(.035, .27, range));
+  }
+
   void main() {
     vec4 src = texture2D(uScene, vUv);
-    float contrast = fwidth(dot(src.rgb, vec3(0.21, 0.72, 0.07)));
     if (uCutout && src.a < 0.001) { gl_FragColor = vec4(0.0); return; }
     float z = depthAt(vUv);
     vec2 px = uPixel * uScale;
@@ -214,13 +300,7 @@ const composite = /* glsl */ `
     if (z > uClip.y - 0.5) blur *= 0.15;
     vec3 color = uCutout ? src.rgb / src.a : src.rgb;
     // Smooth subpixel eye lines and nearby hair on phones without a multisample target.
-    if (uAntialias && !uLean && !uCutout && z < 5.0 && contrast > 0.06) {
-      vec2 o = uPixel * 0.62;
-      vec3 local = texture2D(uScene, vUv + o).rgb + texture2D(uScene, vUv - o).rgb
-                 + texture2D(uScene, vUv + vec2(-o.x, o.y)).rgb
-                 + texture2D(uScene, vUv + vec2(o.x, -o.y)).rgb;
-      color = mix(color, local * .25, .36 * smoothstep(.06, .34, contrast));
-    }
+    if (uAntialias && !uCutout && z < 12.0) color = smoothLine(color);
     float ink = 0.0;
     if (z < 28.0) {
       float ex = edgePair(vec2(px.x, 0), z);
@@ -273,6 +353,9 @@ export class IllustratedRenderer {
   private readonly target: THREE.WebGLRenderTarget;
   private readonly quad: FullScreenQuad;
   private readonly size = new THREE.Vector2();
+  // On Retina displays, scale the scene pass independently of the output
+  // surface. The full-resolution composite retains thin, antialiased strokes.
+  sceneScale = 1;
   private readonly uniforms = {
     uScene: { value: null as THREE.Texture | null }, uDepth: { value: null as THREE.DepthTexture | null },
     uPixel: { value: new THREE.Vector2() }, uClip: { value: new THREE.Vector2() },
@@ -299,6 +382,8 @@ export class IllustratedRenderer {
     }));
   }
 
+  get composited() { return this.mode === 'illustrated'; }
+
   setMode(mode: 'illustrated' | 'light' | 'original') {
     this.mode = mode;
     this.surfaces.amount.value = mode === 'original' ? 0 : 1;
@@ -321,12 +406,13 @@ export class IllustratedRenderer {
 
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, focus: THREE.Vector3): void {
     const renderer = this.renderer;
-    if (renderer.xr.isPresenting || this.mode !== 'illustrated') {
+    if (renderer.xr.isPresenting || !this.composited) {
       renderer.render(scene, camera);
       return;
     }
     renderer.getDrawingBufferSize(this.size);
-    const { x, y } = this.size;
+    const x = Math.floor(this.size.x * this.sceneScale);
+    const y = Math.floor(this.size.y * this.sceneScale);
     if (x < 1 || y < 1) return;
     // Avoid a multisampled half-float buffer on large or high-density displays.
     const samples = x * y <= 2200000 && !this.coarsePointer.matches && !this.uniforms.uLean.value ? 4 : 0;
@@ -336,8 +422,8 @@ export class IllustratedRenderer {
     }
     this.target.setSize(x, y);
     this.uniforms.uPixel.value.set(1 / x, 1 / y);
-    this.uniforms.uAntialias.value = this.coarsePointer.matches;
-    this.uniforms.uScale.value = Math.max(1, Math.min(2, renderer.getPixelRatio()));
+    this.uniforms.uAntialias.value = samples === 0;
+    this.uniforms.uScale.value = Math.max(1, Math.min(2, renderer.getPixelRatio() * this.sceneScale));
     this.uniforms.uClip.value.set(camera.near, camera.far);
     this.uniforms.uFocus.value = Math.max(1.2, camera.position.distanceTo(focus));
     this.uniforms.uExposure.value = renderer.toneMappingExposure;

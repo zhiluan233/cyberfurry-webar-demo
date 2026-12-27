@@ -9,10 +9,12 @@ export const QUALITY_CHOICES = {
 export type QualityChoice = keyof typeof QUALITY_CHOICES;
 
 const profiles = [
-  { label: '流畅', ratio: 0.92, pixels: 420_000, shadow: 512, radius: 6, shadowHz: 12, lean: true },
-  { label: '省电', ratio: 1.18, pixels: 620_000, shadow: 768, radius: 8, shadowHz: 15, lean: true },
-  { label: '均衡', ratio: 1.55, pixels: 960_000, shadow: 1024, radius: 9, shadowHz: 24, lean: false },
-  { label: '精细', ratio: 2, pixels: 3_600_000, shadow: 2048, radius: 14, shadowHz: 60, lean: false },
+  // Keep a high-density colour buffer even after disabling the costly post effects.
+  // Bound total pixels separately for tablets, split screen and very tall devices.
+  { label: '流畅', ratio: 1.6, retina: 2, pixels: 1_750_000, shadow: 768, radius: 6, lean: true },
+  { label: '省电', ratio: 2, retina: 2.25, pixels: 2_150_000, shadow: 896, radius: 7, lean: true },
+  { label: '均衡', ratio: 2.5, retina: 3, pixels: 3_650_000, shadow: 1024, radius: 8, lean: false },
+  { label: '精细', ratio: 3, retina: 3, pixels: 5_600_000, shadow: 2048, radius: 12, lean: false },
 ];
 
 export function readQuality(): QualityChoice {
@@ -26,7 +28,6 @@ export function readQuality(): QualityChoice {
 export class RenderBudget {
   private level = 2;
   private nextFrame = 0;
-  private nextShadow = 0;
   private samples = 0;
   private sampleTime = 0;
   private slowWindows = 0;
@@ -34,7 +35,7 @@ export class RenderBudget {
   private warmup = 0;
   choice: QualityChoice = 'auto';
 
-  constructor(readonly mobile: boolean, private readonly constrained: boolean, choice: QualityChoice) {
+  constructor(readonly mobile: boolean, private readonly constrained: boolean, choice: QualityChoice, readonly ios = false) {
     this.select(choice);
   }
 
@@ -50,14 +51,15 @@ export class RenderBudget {
 
   resetTiming() {
     this.samples = this.sampleTime = this.slowWindows = this.fastWindows = 0;
-    this.nextShadow = this.nextFrame = 0;
+    this.nextFrame = 0;
     this.warmup = 0.8;
   }
 
   pixelRatio(width: number, height: number, dpr: number, capture = false) {
     const spec = capture ? profiles[3] : this.profile;
     if (!this.mobile && spec === profiles[3]) return Math.min(2, dpr);
-    return Math.min(spec.ratio, dpr, Math.sqrt(spec.pixels / Math.max(1, width * height)));
+    const density = this.ios ? spec.retina : spec.ratio;
+    return Math.min(density, dpr, Math.sqrt(spec.pixels / Math.max(1, width * height)));
   }
 
   // Advance by the ideal interval, preserving the remainder on 90/120/144 Hz panels.
@@ -67,14 +69,6 @@ export class RenderBudget {
     if (time + 0.7 < this.nextFrame) return false;
     const dt = 1000 / hz;
     this.nextFrame = (time - this.nextFrame >= dt ? time : this.nextFrame) + dt;
-    return true;
-  }
-
-  shadowDue(time: number) {
-    if (!this.mobile && this.level === 3) return true;
-    if (time + 0.7 < this.nextShadow) return false;
-    const dt = 1000 / this.profile.shadowHz;
-    this.nextShadow = (time - this.nextShadow >= dt ? time : this.nextShadow) + dt;
     return true;
   }
 
@@ -90,7 +84,7 @@ export class RenderBudget {
     this.slowWindows = fps < 35 ? this.slowWindows + 1 : 0;
     this.fastWindows = fps > 52 ? this.fastWindows + 1 : 0;
     if (this.slowWindows >= 2 && this.level > 0) this.level--;
-    else if (this.fastWindows >= 6 && this.level < (this.constrained ? 1 : 2)) this.level++;
+    else if (this.fastWindows >= 6 && this.level < (this.constrained && !this.ios ? 1 : 2)) this.level++;
     else return false;
     this.resetTiming();
     return true;

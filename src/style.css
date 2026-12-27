@@ -34,7 +34,8 @@
 [hidden], .in-ar .non-ar-only, .in-ar #bubble-layer,
 .photo-mode #overlay > :not(.photo-exit-bar, .toast, .loading), .photo-mode #bubble-layer { display: none !important; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; }
-#stage, #overlay, #bubble-layer { position: fixed; inset: 0; width: 100%; height: 100%; }
+#stage, .stage-surface, #overlay, #bubble-layer { position: fixed; inset: 0; width: 100%; height: 100%; }
+.stage-surface { pointer-events: none; }
 #stage { display: block; touch-action: none; outline: none; }
 #overlay, #bubble-layer { pointer-events: none; user-select: none; -webkit-user-select: none; }
 #overlay { z-index: 2; }
@@ -222,6 +223,7 @@ span[data-icon] { display: grid; place-items: center; flex: none; }
   touch-action: none;
   cursor: grab;
 }
+.joystick > * { pointer-events: none; }
 .joystick-ring {
   position: absolute;
   inset: 0;
@@ -891,14 +893,14 @@ button:enabled:active { transform: scale(.94); transition-duration: .06s; }
 
 /* Companion cards use portraits rendered from the same animated VRMs. */
 #portrait { overflow: hidden; flex-shrink: 0; display: grid; place-items: center; }
-#portrait img, #companion-picker img {
+#portrait img, #companion-picker img, .roster-item img {
   display: block;
   width: 100%;
   aspect-ratio: 1;
   background: radial-gradient(ellipse at 55% 72%, #ffffff94 0 43%, transparent 44%),
               linear-gradient(145deg, #ffffffe0, #ffffff16), var(--tint);
 }
-.cast-panel { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.cast-panel { container-type: inline-size; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .cast-panel .section-label { margin: 0 0 10px; }
 .section-label small { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--muted); }
 #cast-mode { display: flex; margin-left: auto; gap: 1px; background: #ebe8fd; border-radius: 12px; padding: 3px; }
@@ -906,10 +908,24 @@ button:enabled:active { transform: scale(.94); transition-duration: .06s; }
 #cast-mode [aria-pressed="true"] { background: white; color: var(--iris-dark); box-shadow: 0 2px 5px #27214c23; }
 #companion-picker {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0,1fr));
+  grid-template-columns: repeat(5, minmax(0,1fr));
   gap: 6px;
-  margin-bottom: 10px;
 }
+.cast-detail {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+  color: var(--muted);
+  padding: 10px 1px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+#cast-count { flex: none; font-size: inherit; }
+#cast-profile { font-weight: 600; color: var(--iris-dark); }
+.roster-item img { width: 30px; height: 30px; border-radius: 50%; }
+.roster-item span { flex: 1; }
+.roster-item[aria-pressed="true"] small { color: var(--iris-dark); }
 #companion-picker button {
   display: grid;
   position: relative;
@@ -920,7 +936,7 @@ button:enabled:active { transform: scale(.94); transition-duration: .06s; }
   line-height: 1.35;
   color: var(--ink);
 }
-#companion-picker strong { margin-top: 5px; font-size: 14px; }
+#companion-picker strong { margin-top: 4px; font-size: 13px; }
 #companion-picker small { color: var(--muted); font-size: 11px; }
 #companion-picker i {
   position: absolute;
@@ -940,6 +956,59 @@ button:enabled:active { transform: scale(.94); transition-duration: .06s; }
 #companion-picker [aria-pressed="true"] { outline: 2px solid var(--iris); outline-offset: -2px; background: var(--lavender); color: var(--iris-dark); }
 #companion-picker [aria-pressed="true"] i { background: var(--iris); }
 #companion-picker button:focus-visible { outline: 3px solid #3b2d81; outline-offset: 1px; }
+@container (max-width: 288px) {
+  #companion-picker { gap: 4px; }
+  #companion-picker small { display: none; }
+  #companion-picker i { right: 0; top: 0; width: 15px; height: 15px; font-size: 12px; line-height: 15px; }
+  .cast-detail { font-size: 11px; }
+  #cast-mode button { padding-inline: 6px; }
+}
+/* Keep the party actions within the initial landscape scroll area. */
+@media (min-width: 520px) and (max-height: 510px) {
+  #workspace:has(#pane-actors:not([hidden])) .drawer-heading { padding-block: 5px; }
+  #pane-actors { padding-top: 7px; }
+  .cast-panel { container-type: normal; margin-bottom: 6px; padding-bottom: 6px; }
+  .cast-panel .section-label {
+    position: absolute;
+    top: 4px;
+    right: 55px;
+    height: 36px;
+    margin: 0;
+    font-size: 0;
+  }
+  .cast-panel .section-label::before { display: none; }
+  #cast-mode button { min-height: 30px; padding-inline: 6px; }
+  #companion-picker i { top: 0; right: 0; width: 15px; height: 15px; font-size: 12px; line-height: 15px; }
+  #companion-picker { gap: 4px; }
+  #companion-picker button { padding-bottom: 1px; }
+  #companion-picker img { height: clamp(32px, 9.5dvh, 43px); object-fit: contain; }
+  #companion-picker strong { font-size: 12px; margin-top: 0; }
+  #companion-picker small { display: none; }
+  .cast-detail { padding-block: 5px; font-size: 11px; }
+  #pane-actors .preview-controls button { min-height: 36px; }
+}
+@media (min-width: 520px) and (max-height: 360px) {
+  body:not(.in-ar) #pane-actors {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 5px;
+  }
+  .cast-panel { display: contents; }
+  #pane-actors > :not(.preview-controls), #companion-picker, .cast-detail { grid-column: 1 / -1; }
+  .cast-panel .preview-controls, #pane-actors > .preview-controls { gap: 5px; }
+  #pane-actors :is(#invite-all, #group-photo, #load-vrm, #add-vrm) {
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 0;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 519px) and (max-height: 710px) {
+  #workspace:has(#pane-actors:not([hidden])) {
+    max-height: min(83dvh, calc(100dvh - var(--top) - 72px));
+  }
+}
 
 
 #map-gallery {

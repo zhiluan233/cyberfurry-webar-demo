@@ -59,6 +59,7 @@ def skeleton():
 
 
 BONES = skeleton()
+FIGURE = None
 
 
 def blender(xyz):
@@ -123,6 +124,10 @@ def portrait_normals(mesh, selections):
     for index in cheeks + lids:
         vertex = mesh.vertices[index]
         x, front, height = vertex.co
+        if FIGURE:
+            x /= FIGURE.skull[0]
+            front /= FIGURE.skull[2]
+            height = 1.35 + (height - FIGURE.levels[3]*.001) / FIGURE.skull[1]
         falloff = max((abs(abs(x) - .070) - .044) / .023,
                       (abs(height - 1.348) - .035) / .022, (front + .09) / .04)
         if falloff >= 1:
@@ -229,6 +234,15 @@ class Character:
             used.update(k for k, w in row.items() if w > 0)
         if used - BONES.keys():
             raise ValueError(f"{name}: unknown bones {used - BONES.keys()}")
+        if FIGURE:
+            fit = FIGURE.fit(used, name)
+            vertices = [fit(p) for p in vertices]
+            morphs = {key: [fit(p) for p in target] for key,target in morphs.items()}
+        # Fail before exporting a misplaced block (e.g. transposed width/height)
+        # that would be hidden by the runtime's fit-to-height normalization.
+        for axis, (lower, upper) in enumerate(((-1.15, 1.15), (-.08, 2.35), (-1.6, .60))):
+            if any(not lower <= p[axis] <= upper for p in vertices):
+                raise ValueError(f"{name}: check pattern dimensions on axis {axis}")
         key = (bool(HEAD_BONES & used), unlit, bool(morphs), int(subdiv))
         self.batches[key].add(name, vertices, faces, colors, weights, smooth, morphs)
 
@@ -391,6 +405,8 @@ class Avatar:
                 self.document["extensionsUsed"].append("KHR_materials_unlit")
         elif head:
             mat["extras"] = {"snowFoxPortrait": True}
+            if FIGURE:
+                mat["extras"]["portraitRest"] = [*FIGURE.skull, FIGURE.levels[3] * .001]
         prim = {"attributes": {}, "material": len(materials)}
         materials.append(mat)
         for key in parts[0][0]:
@@ -453,7 +469,9 @@ def main():
     import portrait
 
     parser = argparse.ArgumentParser()
-    labels = {'yuki': '雪岚', 'natsu': '栀夏', 'luna': '铃月', 'yan': '青砚'}
+    global FIGURE, BONES
+    labels = {'yuki': '雪岚', 'natsu': '栀夏', 'luna': '铃月', 'yan': '青砚', 'ishi': '砾川',
+              'saku': '朔风', 'kora': '曜斑', 'nagi': '穗宁', 'sora': '澄羽', 'puff': '泡芙'}
     parser.add_argument('--avatar', default='yuki', choices=labels)
     parser.add_argument('--compact-only', action='store_true')
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
@@ -468,16 +486,26 @@ def main():
     else:
         import cast_portraits as faces
         import cast_outfits as wardrobe
-        design, suit = {
+        from proportions import FIGURES
+        import expressions
+        FIGURE = FIGURES[slug]
+        BONES = FIGURE.rig(skeleton())
+        designs = {
             'natsu': (faces.Natsu, wardrobe.Mariner),
             'luna': (faces.Luna, wardrobe.Astronomer),
             'yan': (faces.Yan, wardrobe.Warden),
-        }[slug]
+        }
+        if slug in designs:
+            design, suit = designs[slug]
+        else:
+            from expedition import CAST
+            design, suit = CAST[slug]
         face = design()
         wardrobe.uniform(character, suit())
         portrait.cheeks(character, face)
+        expressions.mouth(character, face)
         for s in [-1,1]:
-            portrait.face_marks(character, s, face)
+            expressions.eye(character, s, face)
             face.ears(character, s)
         face.hair(character)
         face.tail(character)

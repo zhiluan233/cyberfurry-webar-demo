@@ -26,6 +26,7 @@ import type { AnimationClipConfig, CollisionWorld, DemoConfig, MotionState, Move
 import { ArmSpread } from './arm-spread';
 import { ExpressionPreview } from './expression-preview';
 import { FIRST_PERSON_LAYER, THIRD_PERSON_LAYER } from './preview-camera';
+import { checkModelContainer } from './model-file';
 import { sampleRigContacts } from './rig-contacts';
 
 type GetBone = (name: VRMHumanBoneName) => THREE.Object3D | null;
@@ -240,6 +241,8 @@ export class CharacterController {
   private demoGetBone: GetBone | null = null;
   private baseModelScale = 1;
   private baseModelOffsetY = 0;
+  private stature = 1;
+  private breadth = 1;
   private seatTargetYaw = 0;
   private seatedSaved = new Map<THREE.Object3D, { quat: THREE.Quaternion; pos?: THREE.Vector3 }>();
   private headOverlaySaved: { bone: THREE.Object3D; quat: THREE.Quaternion } | null = null;
@@ -288,8 +291,9 @@ export class CharacterController {
     this.root.visible = false;
   }
 
-  get capsuleRadius(): number { return this.config.character.capsule.radiusMeters * this.heightScale; }
-  get capsuleHeight(): number { return this.config.character.capsule.heightMeters * this.heightScale; }
+  get visualHeight(): number { return this.config.character.visualHeightMeters * this.heightScale * this.stature; }
+  get capsuleRadius(): number { return this.config.character.capsule.radiusMeters * this.heightScale * this.breadth; }
+  get capsuleHeight(): number { return this.config.character.capsule.heightMeters * this.heightScale * this.stature; }
   get hasVRM(): boolean { return this.vrm !== null; }
   get loadedAnimationKeys(): string[] { return Object.keys(this.actions); }
   get vrmInstance(): VRM | null { return this.vrm; }
@@ -396,14 +400,19 @@ export class CharacterController {
     this.vrm?.humanoid.update();
   }
 
-  async loadFile(file: File, source: 'local' | 'guide' = 'local', pending?: ReturnType<typeof requestAnimations>): Promise<void> {
+  async loadFile(file: File, source: 'local' | 'guide' = 'local', pending?: ReturnType<typeof requestAnimations>,
+                 figure?: { height: number; breadth: number; stance?: ProceduralLocomotion['stance'] }): Promise<void> {
+    if (source === 'local') await checkModelContainer(file);
     const objectUrl = URL.createObjectURL(file);
     try {
       const loader = new GLTFLoader();
       loader.register(parser => new VRMLoaderPlugin(parser));
       const gltf = await loader.loadAsync(objectUrl);
       const nextVrm = gltf.userData.vrm as VRM | undefined;
-      if (!nextVrm) throw new Error('无效 VRM');
+      if (!nextVrm) {
+        VRMUtils.deepDispose(gltf.scene);
+        throw new Error('该文件没有 VRM 角色信息，请选择 VRM 模型');
+      }
 
       this.stopAnimationPreview();
       this.loaded = false;
@@ -428,12 +437,15 @@ export class CharacterController {
         object.frustumCulled = false;
         object.userData.characterId = this.id;
         if (object instanceof THREE.Mesh) {
-          object.castShadow = true;
-          object.receiveShadow = true;
+          // Painted catchlights and mouth lines sit millimetres above the skin.
+          // Projecting those thin, double-sided sheets back onto the face creates crawling dots.
+          const linework = source === 'guide' && object.material instanceof THREE.MeshBasicMaterial;
+          object.castShadow = !linework;
+          object.receiveShadow = !linework;
         }
       });
 
-      this.normalizeVisualSize(nextVrm.scene);
+      this.normalizeVisualSize(nextVrm.scene, figure);
       const contacts = sampleRigContacts(nextVrm);
       if (contacts.soleY !== null) {
         nextVrm.scene.position.y -= contacts.soleY;
@@ -456,7 +468,10 @@ export class CharacterController {
       this.rootMotionPrevTime = 0;
       this.initializePose(name => nextVrm.humanoid.getNormalizedBoneNode(name), contacts.feet);
       this.procedural?.configureCrawlContacts(contacts.crawl);
-      if (this.procedural) this.procedural.relaxedStance = source === 'guide';
+      if (this.procedural) {
+        this.procedural.relaxedStance = source === 'guide';
+        this.procedural.stance = figure?.stance;
+      }
       this.locomotionStyle = getDefaultVrmaLocomotionStyle(this.config.animations);
       await this.loadAnimations(nextVrm, pending);
       if (this.vrm !== nextVrm) return;
@@ -731,6 +746,9 @@ export class CharacterController {
           this.navigator.requireTargetHeight = this.route !== null || this.mode === 'go-to' || this.mode === 'follow-cursor';
           direction = this.navigator.getDirection(this.position, target, world, this.capsuleRadius, this.effectiveHeight, this.config.character.maxStepHeightMeters, delta);
         }
+        // In first person the camera is parented to the actor's heading.
+        // Turning the body on every lateral input feeds that turn back into the next frame.
+        const steer = !manualInput || !observer;
         if (useRootMotion) {
           // Root-motion VRMA shields built-in moveSpeed: only steer heading here; displacement comes from clip root motion.
           if (activeLocomotionSpeedScale > 0 && direction.lengthSq() > 0.0001) {
@@ -738,11 +756,14 @@ export class CharacterController {
             rootMotionRemaining = target && this.navigationMode === 'direct'
               ? Math.max(0, Math.hypot(target.x - this.position.x, target.z - this.position.z) - stopDistance * 0.5)
               : Infinity;
-            this.turnToward(rootMotionMoveDir, delta);
+            if (steer) this.turnToward(rootMotionMoveDir, delta);
           }
         } else if (speed > 0 && direction.lengthSq() > 0.0001) {
           const remaining = target && this.navigationMode === 'direct' ? Math.max(0, Math.hypot(target.x - this.position.x, target.z - this.position.z) - stopDistance * 0.5) : Infinity;
-          this.applyHorizontalMovement(direction.normalize(), Math.min(speed * delta, remaining), delta, world);
+          direction.normalize();
+          const distance = Math.min(speed * delta, remaining);
+          if (!this.isBlocked(direction, distance, world)) this.position.addScaledVector(direction, distance);
+          if (steer) this.turnToward(direction, delta);
         }
         this.applyGravity(delta);
       }
@@ -813,7 +834,7 @@ export class CharacterController {
   private applyArmSpread(): void {
     const fitGuide = this.procedural?.relaxedStance && !this.previewAction && !this.currentAction
       && this.locomotionStyle !== 'crawl' && this.locomotionStyle !== 'ladder';
-    this.armSpread?.apply(fitGuide);
+    this.armSpread?.apply(fitGuide, this.procedural?.stance?.clearance);
   }
 
   private restoreHeadOverlay(): void {
@@ -1023,11 +1044,6 @@ export class CharacterController {
     this.loaded = false;
   }
 
-  private applyHorizontalMovement(direction: THREE.Vector3, distance: number, delta: number, world: CollisionWorld): void {
-    if (!this.isBlocked(direction, distance, world)) this.position.addScaledVector(direction, distance);
-    this.turnToward(direction, delta);
-  }
-
   private turnToward(direction: THREE.Vector3, delta: number): void {
     let desiredYaw = Math.atan2(direction.x, direction.z);
     if (this.locomotionStyle === 'backward') desiredYaw += Math.PI;
@@ -1120,12 +1136,17 @@ export class CharacterController {
     return null;
   }
 
-  private normalizeVisualSize(scene: THREE.Object3D): void {
+  private normalizeVisualSize(scene: THREE.Object3D, figure?: { height: number; breadth: number }): void {
+    // Local VRMs still use the configured reference height. Authored cast members
+    // keep their relative scale independently of the user's height slider.
+    this.stature = figure ? figure.height / 1.65 : 1;
+    this.breadth = figure?.breadth ?? 1;
+    this.rebuildCapsuleDebug();
     scene.scale.setScalar(1);
     scene.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(scene);
     const height = Math.max(0.01, box.max.y - box.min.y);
-    const scale = this.config.character.visualHeightMeters / height;
+    const scale = this.config.character.visualHeightMeters * this.stature / height;
     this.baseModelScale = scale;
     scene.scale.setScalar(scale);
     scene.updateMatrixWorld(true);
@@ -1207,7 +1228,7 @@ export class CharacterController {
             const bone = vrm.humanoid.getNormalizedBoneNode(`${side}UpperArm`);
             if (!bone || animations[0].humanoidTracks.rotation.has(`${side}UpperArm`)) continue;
             const sign = side === 'left' ? 1 : -1;
-            const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(.08, .02, -sign * 1.21));
+            const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(.08, .02, -sign * (1.39 - (this.procedural.stance?.clearance ?? .18))));
             q.premultiply(basis).multiply(inverse);
             clip.tracks.push(new THREE.QuaternionKeyframeTrack(bone.name + '.quaternion', [0], q.toArray()));
           }

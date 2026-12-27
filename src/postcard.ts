@@ -28,7 +28,8 @@ export function postcard(frame: HTMLCanvasElement, note: Card) {
   const paper = document.createElement('canvas');
   const u = Math.min(w / 788, h / 576);
   const margin = Math.ceil(u * 25);
-  const footer = Math.ceil(u * 156);
+  const twoLines = note.companions.length > 5 && w / u < 1120;
+  const footer = Math.ceil(u * (twoLines ? 185 : 156));
   paper.width = w + margin * 2;
   paper.height = h + margin + footer;
   const ctx = paper.getContext('2d');
@@ -52,8 +53,17 @@ export function postcard(frame: HTMLCanvasElement, note: Card) {
   ctx.font = '500 21px ' + font;
   ctx.fillStyle = '#59576a';
   const date = [note.date.getFullYear(), note.date.getMonth() + 1, note.date.getDate()].map(n => String(n).padStart(2, '0')).join('.');
-  const names = note.companions.join(' · ');
-  ctx.fillText(names ? date + '     ' + names : date, 2, 124, width - 305);
+  const line = (names: string[]) => names.join(' · ');
+  if (twoLines) {
+    // Keep the ten names legible next to the stamp on a portrait postcard.
+    const split = Math.ceil(note.companions.length / 2);
+    ctx.fillText(date, 2, 124);
+    const indent = ctx.measureText(date).width + 26;
+    ctx.fillText(line(note.companions.slice(0, split)), indent, 124, width - 305 - indent);
+    ctx.fillText(line(note.companions.slice(split)), indent, 154, width - 305 - indent);
+  } else {
+    ctx.fillText([date, line(note.companions)].join('     ').trim(), 2, 124, width - 305);
+  }
   ctx.strokeStyle = accent;
   ctx.lineWidth = 1.6;
   ctx.globalAlpha = .5;

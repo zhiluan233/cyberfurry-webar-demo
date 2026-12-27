@@ -4,7 +4,7 @@ Use the same orbital surface for eyelids, face paint and expression shapes, so
 side views and the in-between frames of a blink stay registered on each skull.
 """
 from math import pi, sin, cos, exp, radians, sqrt
-from portrait import PROFILE, grid, locks, cheeks, face_marks, mix
+from portrait import grid, locks, mix
 from outfit import Atelier, smooth
 
 
@@ -83,44 +83,59 @@ def whiskers(ink, cx, cy, tint):
         ink('Flush',[(x,cy,1),(x+3.6,cy+4.5,2.4)],tint,2.2,None)
 
 
+def skull(sections, power):
+    # y, breadth/2, face plane, nape, nose projection, muzzle spread, paired jowls
+    return [(*row[:6],power,row[6]) for row in sections]
+
+
 class Natsu:
     """Red panda. Cinnamon hood, broad cream bow at the muzzle and a barrel striped brush."""
-    profile = [(y, w*(1+.078*exp(-((y-1325)/74)**2)), f+2, b, p*.78, s+5) for y,w,f,b,p,s in PROFILE]
-    nose = nose(1310,174,1.12,0x341F31,0x563039,0xB6735F)
-    smile_width, smile_curve = 1.04, 1.4
-    eye = 70,1347,39,4,1.05
+    kind = 'natsu'
+    profile = skull([
+        (1244,2,62,60,0,30,0),(1246,40,105,-12,3,34,0),(1252,78,123,-61,10,42,0),
+        (1264,114,137,-93,16,49,1),(1275,140,143,-112,21,54,4),(1286,158,146,-129,24,57,8),
+        (1300,174,150,-141,28,57,10),(1311,182,149,-147,30,54,7),(1323,185,147,-151,19,45,2),
+        (1336,184,145,-154,8,36,0),(1353,178,144,-157,2,25,0),(1373,172,142,-158,0,26,0),
+        (1397,170,144,-155,0,26,0),(1424,164,141,-151,0,26,0),(1461,150,129,-143,0,26,0),
+        (1500,121,100,-116,0,26,0),(1534,74,65,-77,0,26,0),(1552,18,21,-29,0,26,0),(1554,1,-4,-6,0,26,0)
+    ],2.55)
+    nose = nose(1311,181,1.44,0x321827,0x683136,0xDD8C6E)
+    lips = 40,1282,5.7,12,1.6,6
     ink, glint = 0x391829,0xFFF386
     iris = [0xFFF79E,0xFFC043,0xEE7228,0xBE3417,0x881E22,0x44162B,ink]
     rim = [0xC95B1A,0x61151E,ink]
     pupil = [0xA33222,0x5A1A22,0x381222,ink]
-    pupil_width,radius = 12,1.04
     base,light,copper,red,shade,tip = 0xFFF1CA,0xFFB252,0xE66A2B,0xB83525,0x6C2027,0x431729
 
     def fur(self,x,y,t):
         cap = mix(self.red,self.copper,smooth((y-1300)/90))
-        white = 1-smooth((y-1308+min(1,x/80)*15)/16)
-        bow = (1-smooth((x-29-(1315-y)*1.28)/24)) * (1-smooth((y-1313)/19))
-        patch = max(exp(-((x-70)/42)**2-((y-1361)/42)**2),exp(-((x-142)/24)**2-((y-1322)/57)**2))
-        tear = 1-smooth((abs(x-103+(1327-y)*.49)-5)/14)
-        cap = mix(cap, self.shade, .88*tear*smooth((y-1281)/16)*(1-smooth((y-1325)/21)))
-        mask = max(bow,white*(1-.94*tear),smooth(patch*2.9))*smooth((t+.04)/.57)
-        return mix(mix(cap, self.base, mask),0xFF9984,.73*exp(-((x-69)/25)**2-((y-1312)/12)**2))
+        # Red panda tear stripe curves clear of the cream jowls.
+        mask = max(1-smooth((y-1293)/24),1-smooth((y-1326+max(0,x-26)*.52)/15))
+        mask = max(mask,smooth((x-108+(y-1316)*.23)/30)*(1-smooth((y-1331)/60)))
+        brow = exp(-((x-72)/33)**2-((y-1394)/16)**2)
+        arch = exp(-((x-82)/44)**2-((y-1366)/25)**2)
+        mask = max(mask,smooth(brow*1.95),smooth(arch*1.84))
+        tear = 1-smooth((abs(x-90+(y-1321)*.55)-7)/22)
+        cap = mix(cap,self.shade,tear * smooth((y-1260)/24) * (1-smooth((y-1332)/15)))
+        mask *= (1-.94*tear*smooth((y-1259)/24)) * smooth((t+.09)/.47)
+        return mix(mix(cap, self.base, mask),0xFF9984,.7*exp(-((x-69)/22)**2-((y-1310)/12)**2))
 
     def marks(self,ink,sheet,side):
-        ink('Brow',[(39,1390,.4),(53,1394,5),(69,1396,6.5),(82,1395,5),
-                    (92,1392,3),(102,1387,.5)],self.shade,2.3,'brow')
+        ink('Brow',[(48,1388,.9),(62,1396,6),(77,1397,7),(91,1394,4.4),
+                    (102,1386,.3)],self.shade,2.7,'brow')
         whiskers(ink,60,1313,0xF78368)
         for x,y in [(107,1317),(115,1314),(120,1320)]:
             sheet('Freckle',[(x-1.8,y),(x,y+2),(x+2,y),(x,y-2)],[(0,1,2,3)],0xAF442D,2.9,None)
 
     def ruff(self,out,s):
         for i,path in enumerate([
-            [(120,1354,45,33,30),(149,1352,53,36,42),(183,1354,51,20,21),(209,1374,34,.5,.4)],
-            [(108,1322,56,30,32),(151,1323,65,33,46),(184,1321,58,18,22),(215,1333,46,.5,.4)],
-            [(89,1300,43,32,28),(131,1297,60,33,40),(158,1288,48,17,24),(193,1285,34,.5,.4)],
+            [(118,1329,-38,26,45),(151,1328,-22,39,66),(184,1322,-15,31,59),
+             (213,1330,-27,14,31),(232,1354,-48,.5,.6)],
+            [(96,1296,-9,34,38),(143,1297,-9,36,68),(175,1293,-23,26,50),
+             (196,1297,-35,11,31),(216,1310,-64,.4,.4)],
         ]):
-            locks(out,'Whisker pads',mirror(path,s),
-                  [self.copper,self.red,self.red,self.shade] if not i else [self.base,self.base,0xFFF8E5,0xF3B991],detail=2)
+            locks(out,'Sable cheek fans',mirror(path,s),
+                  [self.base,self.base,0xFFF6DC,0xF8CC93,self.light],detail=2)
 
     def ears(self,out,s):
         pinna(out,s,[(112,1421,-41,46,22),(130,1461,-33,84,35),(154,1508,-30,98,44),
@@ -198,15 +213,21 @@ class Natsu:
 
 class Luna:
     """Stargazing hare with a swept lop and a braid of pale lavender curls."""
-    profile = [(y, w*(1+.042*exp(-((y-1304)/33)**2)), f-1, b-1, p*.62, s*1.14) for y,w,f,b,p,s in PROFILE]
-    nose = nose(1308,166,.82,0x8E425D,0xC75876,0xFEB090)
-    smile_width,smile_curve = .83,.8
-    eye = 67,1346,36.5,3,1.06
+    kind = 'luna'
+    profile = skull([
+        (1257,1,88,86,0,30,0),(1260,29,119,5,1,32,0),(1268,55,136,-38,4,36,1),
+        (1278,87,142,-79,6,40,3),(1287,112,145,-94,8,41,7),(1296,139,147,-113,11,44,10),
+        (1306,156,149,-125,14,42,10),(1317,166,147,-137,13,38,6),(1328,170,144,-144,6,36,1),
+        (1340,170,142,-151,3,31,0),(1357,167,143,-155,0,29,0),(1378,164,144,-157,0,24,0),
+        (1397,161,144,-157,0,24,0),(1422,159,141,-151,0,24,0),(1465,149,126,-144,0,24,0),
+        (1502,118,102,-114,0,24,0),(1530,78,69,-75,0,24,0),(1550,36,31,-39,0,24,0),(1555,2,-3,-7,0,24,0)
+    ],2.2)
+    nose = nose(1310,165,.78,0x962F57,0xFF80A2,0xFFDDC6)
+    lips = 22,1291,4,4,-.4,3.2
     ink,glint = 0x2A183E,0xFFDBB0
     iris = [0xFFEEAA,0xFF93B9,0xCB6FD8,0x7A57C3,0x463889,0x362053,ink]
     rim = [0xC759A4,0x632490,ink]
     pupil = [0x9D458D,0x49226D,0x2B1549,ink]
-    pupil_width,radius=12.4,1.05
     cream,rose,mauve,plum,sky = 0xFFF4E3,0xFBB1BE,0xCDAFFC,0x68438A,0x7AD7EA
     honey,gold = 0xFFDF91,0xF19C51
 
@@ -216,18 +237,18 @@ class Luna:
         return mix(c,0xD9C7F0,smooth((x-115)/50)+smooth((y-1380)/53))
 
     def marks(self,ink,sheet,side):
-        ink('Brow',[(37,1390,.3),(55,1397,3.8),(73,1399,4),(86,1397,3),(98,1392,.4)],0x855283,2.4,'brow')
+        ink('Brow',[(39,1397,.4),(51,1402,4),(64,1404,4.8),(81,1402,3),(98,1395,.5)],0x855283,2.4,'brow')
+        if side==1:
+            sheet('Philtrum',[(-.8,1306),(.8,1306),(.6,1294),(-.6,1294)],[(0,1,2,3)],0xA6596C,2.4,None)
         whiskers(ink,76,1314,0xEF90A0)
-        ink('Lower lashes',[(92,1332,2),(99,1329,1.3),(102,1329,.3)],0x65406C,2.4,'corner')
+        ink('Lower lashes',[(99,1326,2),(105,1323,1.6),(108,1322,.3)],0x65406C,3.8,'corner')
         for x,y,r in [(111,1326,4.8),(119,1323,2.8),(111,1315,2)]:
             sheet('Star dust',[(x,y-r),(x+r*.78,y),(x,y+r),(x-r*.78,y)],
                   [(0,1,2,3)],0xF8B059,3,None)
 
     def ruff(self,out,s):
-        for i in range(2):
-            locks(out,'Soft tuft',mirror([(94,1310-16*i,54,21,17),(138,1307-16*i,54,27,35),
-                  (161-i*10,1312-23*i,58,14,19),(185-12*i,1321-31*i,43,.5,.5)],s),
-                  [self.mauve,self.cream,0xFFFCF1,self.rose])
+        # The braids frame the uninterrupted oval, without a canine cheek ruff.
+        pass
 
     def ears(self,out,s):
         # One ear listens, one curls onto the shoulder. The tilted inner rim
@@ -326,15 +347,22 @@ class Luna:
 
 class Yan:
     """Young river dragon. Swept golden antlers, jade scales and a long flame-tipped tail."""
-    profile = [(y,w*(.98-.053*exp(-((y-1300)/34)**2)),f,b-5,p*1.26,s+6) for y,w,f,b,p,s in PROFILE]
-    nose = nose(1311,187,1.04,0x122739,0x16384B,0x639293)
-    smile_width,smile_curve = .99,-1.7
-    eye = 69,1349,40,9,.89
+    kind = 'yan'
+    profile = skull([
+        (1229,2,98,95,4,49,0),(1233,30,111,16,24,53,0),(1242,54,121,-30,39,55,1),
+        (1257,75,130,-67,56,58,1),(1271,93,131,-82,67,57,3),(1283,115,132,-105,76,56,6),
+        (1294,127,136,-112,79,54,5),(1306,137,139,-122,80,53,5),(1315,142,140,-128,75,50,5),
+        (1324,147,141,-134,56,42,2),(1333,152,140,-142,31,30,1),(1342,155,140,-148,18,26,0),
+        (1354,159,140,-151,12,25,0),(1372,161,143,-151,5,23,0),(1395,163,145,-154,2,26,0),
+        (1424,161,143,-152,0,26,0),(1468,150,129,-143,0,26,0),(1503,118,104,-117,0,26,0),
+        (1535,76,66,-77,0,26,0),(1551,35,33,-42,0,26,0),(1556,2,-4,-7,0,26,0)
+    ],2.76)
+    nose = None
+    lips = 65,1276,1.2,9,3.4,3.5
     ink, glint = 0x0C182B,0xFFFCA1
     iris = [0xFFF986,0x92F9A6,0x1BD6B3,0x0B968E,0x074567,0x12304C,ink]
     rim = [0x4C943D,0x0F5951,ink]
     pupil = [0x11645F,0x0A3636,0x102942,ink]
-    pupil_width,radius = 6.2,.88
     silk, foam, mint = 0xFFF1D6,0xDAFFEE,0x71E1C5
     green,teal,night = 0x168B7D,0x074A59,0x14213D
     bronze,gold,sun = 0xB44D24,0xFFA93D,0xFFF091
@@ -348,8 +376,10 @@ class Yan:
         return mix(c,0xFF9D7F,.58*exp(-((x-89)/28)**2-((y-1312)/13)**2)*max(0,t))
 
     def marks(self,ink,sheet,side):
-        ink('Brow',[(38,1384,1),(51,1387,5),(73,1396,6.8),(90,1402,5),(107,1402,.4)],
-            0x103645,2.5,'brow')
+        ink('Brow',[(35,1381,1),(51,1384,7.6),(73,1396,8.7),(90,1403,6),(115,1407,.4)],
+            0x103645,2.8,'brow')
+        ink('Nostril',[(15,1306,.6),(18,1311,4),(22,1313,6),(25,1312,4),(29,1308,.5)],0x125357,3.6,None)
+        ink('Bridge',[(13,1312,.5),(17,1316,1.8),(22,1318,2.2),(28,1316,.2)],0xFFF2A4,3.4,None)
         # Curving lacquer markings follow the z of each point, down to the lower cheek.
         ink('Vermilion',[(83,1323,.3),(96,1324,2.8),(108,1328,5),
              (119,1337,8),(128,1349,.3)],0xBF4530,2.7,None)
@@ -370,6 +400,10 @@ class Yan:
         ]):
             locks(out,'Gill • soft fin',mirror(path,s),[self.teal,self.green,self.mint,self.foam,self.sun] if i==0 else
                   [self.green,self.foam,self.silk,self.mint,self.green],detail=2)
+        locks(out,'River whisker',mirror([(32,1299,196,2.4,2.8),(54,1300,182,2.9,2.9),
+              (77,1290,172,2.75,2.5),(121,1276,147,2.45,2.5),(167,1269,130,2.15,2.2),
+              (207,1287,114,1.55,1.6),(225,1321,109,.3,.5)],s),
+              [self.green,self.teal,self.green,self.gold,self.sun,self.gold,self.green],detail=2)
         # A fine gold tongue beneath each cheek breaks up the light fur in profile.
         locks(out,'Gill • crest',mirror([(121,1335,84,4,3),(162,1330,93,7,6),
               (199,1343,65,6,5),(216,1362,14,.4,.4)],s),[self.bronze,self.sun,self.gold,self.bronze])

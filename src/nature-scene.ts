@@ -373,11 +373,15 @@ export function createNatureScene(): NatureSceneResult {
     mesh.position.set(x, y, z);
     return add(mesh);
   };
-  const path = (x: number, z: number, w: number, d: number, mat = sand) => {
+  const paths: { left: number; right: number; near: number; far: number }[] = [];
+  const path = (x: number, z: number, w: number, d: number) => {
+    paths.push({ left: x - w / 2, right: x + w / 2, near: z - d / 2, far: z + d / 2 });
+  };
+  const panel = (x: number, z: number, w: number, d: number, mat: THREE.Material, y = .009) => {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, 0.009, z);
-    return add(mesh);
+    mesh.position.set(x, y, z);
+    add(mesh);
   };
   const line = (points: THREE.Vector3[], color: number, radius = 0.018) => {
     const curve = new THREE.CatmullRomCurve3(points);
@@ -507,7 +511,9 @@ export function createNatureScene(): NatureSceneResult {
   ground.rotation.x = -Math.PI / 2;
   ground.name = 'Continuous park ground · y=0';
   add(ground, true);
-  path(0, 0, 5.4, 37);
+  // Leave the maze paving (-17.5 to -6.3) clear of the north path.
+  path(0, -18, 5.4, 1);
+  path(0, 6.1, 5.4, 24.8);
   path(0, 0, 37, 4.5);
   path(8.5, -4.6, 13, 2.4);
   path(-9, 9.4, 13, 2.1);
@@ -539,8 +545,8 @@ export function createNatureScene(): NatureSceneResult {
   for (const [rx, rz] of [[3.35, 6.45], [4.2, 7.3], [5.05, 8.15]]) {
     line(ellipseRoute(-11, 0, rx, rz, 80, 0.037), 0xd1e4dd, 0.02);
   }
-  path(-15.15, 0, 1.8, 0.12, white).position.y = 0.04;
-  path(-15.15, 0.28, 1.8, 0.12, white).position.y = 0.04;
+  panel(-15.15, 0, 1.8, 0.12, white, .04);
+  panel(-15.15, 0.28, 1.8, 0.12, white, .04);
   for (let i = 0; i < 5; i += 1) pole(-11, -3 + i * 1.5, 0.36, 0.08, coral, 0, false);
   sign(-16.8, -6.9, '01 / 环形跑道', 'RUN · SPRINT · 步频与腾空');
   bench(-17.8, 1.7, Math.PI / 2, '跑道休息椅');
@@ -548,7 +554,7 @@ export function createNatureScene(): NatureSceneResult {
   station({ id: 'track-sprint', label: '冲刺 · 外圈加速', description: '大幅摆臂、高抬腿与更长腾空阶段。', style: 'sprint', waypoints: ellipseRoute(-11, 0, 4.7, 7.8), cameraPosition: point(-21, 4, 7) });
 
   // A direct line crosses the three walls, while alternating gaps form a valid navigation path.
-  path(0, -11.9, 8.8, 11.2, paleStone);
+  panel(0, -11.9, 8.8, 11.2, paleStone);
   const sideTrim = foliage.hedgeTrim(10.7, 0.76, 0.22);
   for (const side of [-1, 1]) {
     box(4.45 * side, 0.38, -11.8, 0.22, 0.76, 10.7, hedge);
@@ -606,13 +612,12 @@ export function createNatureScene(): NatureSceneResult {
     pole(x, -15.85, 0.65, 0.04, metal, 2.4);
     pole(x, -12.15, 0.65, 0.04, metal, 2.4);
   }
-  box(15.1, 2.9, -15.85, 3.3, 0.06, 0.06, metal);
+  box(15.1, 2.9, -15.85, 3.24, 0.06, 0.06, metal);
   sign(17.9, -10.5, '04 / 攀爬瞭望台', 'LADDER · 交替抓握与蹬梯');
   station({ id: 'ladder-lookout', label: '爬梯 · 瞭望台', description: '交替抓握梯级并抬膝蹬梯，垂直登上 2.4 m 平台后原路下降。', style: 'ladder', traversal: 'ladder', waypoints: [point(15.1, -10.85), point(15.1, -11.65), point(15.1, -11.65, 2.4), point(15.1, -13.1, 2.4), point(15.1, -11.65, 2.4), point(15.1, -11.65)], cameraPosition: point(20, -6, 6) });
 
   // Covered passages have real roofs: a standing capsule cannot walk straight through.
-  path(0.2, 11.2, 2.8, 7.2);
-  for (const x of [-0.92, 1.32]) box(x, 0.52, 11.2, 0.18, 1.04, 4.8, stone);
+  for (const x of [-0.92, 1.32]) box(x, 0.48, 11.2, 0.18, 0.96, 4.8, stone);
   box(0.2, 1.08, 11.2, 2.42, 0.24, 4.8, wood).name = 'Crawl tunnel roof · clearance 0.96m';
   for (let i = 0; i < 6; i += 1) box(0.2, 1.21, 9.05 + i * 0.85, 2.45, 0.04, 0.06, darkWood, false);
   line([point(0.2, 8, 0.026), point(0.2, 14.6, 0.026)], 0xe0d3a0, 0.045);
@@ -627,7 +632,7 @@ export function createNatureScene(): NatureSceneResult {
   station({ id: 'crouch-arches', label: '蹲行 · 三重矮门', description: '穿过 1.45 m 净高拱门，保持屈膝低重心与小步幅。', style: 'crouch', waypoints: [point(4.3, 7.6), point(4.3, 14.4)], cameraPosition: point(9, 17, 4.7) });
 
   // Quiet garden with cover, tiptoe markings and a recovery path.
-  path(11.5, 2.5, 10.6, 6.3, sand);
+  path(11.5, 2.5, 10.6, 6.3);
   for (const z of [1.5, 3.5]) {
     planter(9.1, z, 1.25, 1.4, 0.8);
     planter(13, z, 1.35, 1.4, 1.05);
@@ -686,8 +691,8 @@ export function createNatureScene(): NatureSceneResult {
   station({ id: 'hop-stones', label: '跳步 · 溪畔跳石', description: '交替压低重心、蹬地与弯膝落地，沿八块低矮跳石前进。', style: 'hop', waypoints: [point(-16.7, 15.1), ...hopRoute, point(-5.5, 15.7)], cameraPosition: point(-12, 21, 5) });
 
   // Flat court supports lateral movement and skating, with cones outside its travel lines.
-  path(-13, -13.5, 8.8, 6.1, material(0xadc3bd));
-  for (let i = 0; i < 5; i += 1) path(-13, -15.4 + i, 7.8, 0.035, white).position.y = 0.025;
+  panel(-13, -13.5, 8.8, 6.1, material(0xadc3bd));
+  for (let i = 0; i < 5; i += 1) panel(-13, -15.4 + i, 7.8, 0.035, white, .025);
   line(ellipseRoute(-13, -13.5, 3.45, 2.15, 48, 0.03), 0x759f94, 0.03);
   for (const x of [-17.2, -8.8]) for (const z of [-16.5, -10.5]) {
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.45, 8), coral);
@@ -927,6 +932,26 @@ export function createNatureScene(): NatureSceneResult {
     box(-10.7, 0.5, side * 20.4, 17.8, 0.06, 0.045, metal);
     box(10.7, 0.5, side * 20.4, 17.8, 0.06, 0.045, metal);
   }
+  // Take the union of the paths in horizontal strips. Each crossing gets a
+  // single surface, one continuous UV field and no coplanar triangles.
+  const levels = [...new Set(paths.flatMap(p => [p.near, p.far]))].sort((a, b) => a - b);
+  const strips: THREE.PlaneGeometry[] = [];
+  paths.sort((a, b) => a.left - b.left);
+  for (let i = 1; i < levels.length; i++) {
+    const near = levels[i - 1], far = levels[i];
+    const row = paths.filter(p => p.near < far && p.far > near);
+    for (let j = 0; j < row.length; j++) {
+      const left = row[j].left;
+      let right = row[j].right;
+      while (row[j + 1]?.left <= right) right = Math.max(right, row[++j].right);
+      const strip = new THREE.PlaneGeometry(right - left, far - near);
+      strip.rotateX(-Math.PI / 2).translate((left + right) / 2, .007, (near + far) / 2);
+      const { position, uv } = strip.attributes;
+      for (let k = 0; k < position.count; k++) uv.setXY(k, position.getX(k) / 18, -position.getZ(k) / 18);
+      strips.push(strip);
+    }
+  }
+  add(new THREE.Mesh(mergeGeometries(strips), sand)).name = 'Park paths';
   batchStationParts(group);
   group.updateMatrixWorld(true);
   const editable = new Set([...movables.values()].map(entry => entry.object));

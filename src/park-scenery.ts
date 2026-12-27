@@ -234,10 +234,12 @@ export function createParkFoliage(rand: () => number) {
           const t = (row + rand() * 0.55 + 0.21) / rows;
           const color = colors[0][0].clone().lerp(colors[0][2], t * 0.82);
           const center = v(x + (rand() - 0.5) * 0.14, height * t, z + side * rand() * 0.05);
-          batch.card(center, v(0, 0.21, side).normalize(), 0.61, 0.52, 6 + i % 2, color, rand() - 0.5);
+          // Vary the plane itself so neighbouring leaf clusters cannot overlap
+          // at almost identical depth when viewed along a hedge.
+          batch.card(center, v(.075 * Math.sin(i * 2.1 + row), .21, side).normalize(), 0.61, 0.52, 6 + i % 2, color, rand() - 0.5);
         }
       }
-      batch.card(v(x, height + rand() * 0.04, 0), v(0, 1, 0.1).normalize(), 0.51, depth * 1.63,
+      batch.card(v(x, height + rand() * 0.04, 0), v(0, 1, .10 + .035 * Math.cos(i * 1.7)).normalize(), .51, depth * 1.63,
         6, colors[2][2], rand() * 0.16);
     }
     for (const side of [-1, 1]) {

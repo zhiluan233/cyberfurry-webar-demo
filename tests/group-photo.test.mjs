@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { arrivalLayout, stageGroupPhoto } from '../src/group-photo.ts';
-import { MAP_LIST } from '../src/map-catalog.ts';
+import { COMPANIONS } from '../src/companions.ts';
+import { MAP_LIST, landing } from '../src/map-catalog.ts';
 import { applyPortraitPose } from '../src/portrait-poses.ts';
 import { PoseController } from '../src/pose-editor.ts';
 
@@ -18,7 +19,7 @@ test('group photo fits full bodies, changes pose and restores edited joints, tra
     root.rotation.y = index * .5;
     const pose = new PoseController();
     pose.state.joints.head[0] = index * .25;
-    return { controller: { root, position: root.position, loaded: true, heightScale: 1, config: { character: { visualHeightMeters: 1.65 } } }, pose };
+    return { controller: { root, position: root.position, loaded: true, visualHeight: 1.65 }, pose };
   });
   const group = stageGroupPhoto(subjects, camera, target, new THREE.Vector3(.2, .5, 1));
   assert.equal(subjects[0].pose.state.preset, 'wave');
@@ -45,6 +46,48 @@ test('group photo fits full bodies, changes pose and restores edited joints, tra
   assert.deepEqual(camera.position.toArray(), [-3, 5, 6]);
   assert.deepEqual(target.toArray(), [-2, .7, 1.5]);
   assert.ok(camera.quaternion.equals(rotation));
+});
+
+test('each party size fits the shrine approach and keeps the projected faces apart', () => {
+  // Head joint as a fraction of standing height, including horns, cap or ears.
+  const ratio = { yuki: .773, natsu: .767, luna: .717, yan: .792, ishi: .771,
+    saku: .799, kora: .797, nagi: .766, sora: .807, puff: .741 };
+  const { groupZ } = landing('sakura-shrine');
+  for (const aspect of [368 / 922, 390 / 844, 320 / 568, .739, .74, 1, 1.22, 16 / 9, 844 / 390]) {
+    const camera = new THREE.PerspectiveCamera(60, aspect, .075, 95);
+    for (let count = 1; count <= COMPANIONS.length; ++count) {
+      const party = COMPANIONS.slice(0, count);
+      const subjects = party.map(companion => {
+        const root = new THREE.Group();
+        return { companion, pose: new PoseController(),
+          controller: { root, position: root.position, loaded: true, visualHeight: companion.height } };
+      });
+      const center = new THREE.Vector3(0, 0, groupZ);
+      stageGroupPhoto(subjects, camera, new THREE.Vector3(), center, 0);
+      camera.updateMatrixWorld();
+      const arrival = arrivalLayout(party.map(c => c.height), 0, aspect, camera.fov);
+      assert.ok(groupZ + arrival.distance * 1.1 < 6.95, 'camera stays in front of the torii');
+      const faces = [];
+      for (const { controller: { position }, companion } of subjects) {
+        assert.ok(position.z > -5.34, 'party stays off the entrance steps');
+        const project = (dx, y) => {
+          const p = position.clone().add(new THREE.Vector3(dx, y, 0)).project(camera);
+          assert.ok(Math.abs(p.x) < 1 && Math.abs(p.y) < 1, companion.id + ' fits the frame');
+          return new THREE.Vector2(p.x * aspect, p.y);
+        };
+        project(-.42, 0);
+        project(.42, companion.height);
+        const y = companion.height * ratio[companion.id];
+        const face = project(0, y);
+        const radius = face.distanceTo(project(.19 * companion.breadth, y));
+        for (const other of faces) {
+          assert.ok(face.distanceTo(other.face) > radius + other.radius, companion.id + ' face unobstructed');
+          assert.ok(position.distanceTo(other.position) > .74, companion.id + ' has room to stand');
+        }
+        faces.push({ face, radius, position });
+      }
+    }
+  }
 });
 
 test('an active companion starts in front on narrow screens and near the middle on wide screens', () => {

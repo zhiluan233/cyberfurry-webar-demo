@@ -24,6 +24,10 @@ class Grading:
     def add(self,name,vertices,faces,color,bone,**options):
         if name.startswith(('Thigh','Sleeve • crest','Sleeve • embroidered','North star')):
             return
+        if name.startswith('Boot') and hasattr(self.look,'foot'):
+            return
+        if name.startswith('Paw') and hasattr(self.look,'hand'):
+            return
         dyes = [color]*len(vertices) if isinstance(color,int) else color
         fitted,paint = [],[]
         # Use a whole pattern row per stripe even on a deeply folded sleeve.
@@ -60,7 +64,21 @@ def uniform(out,look):
     for s,prefix in [(1,'left'),(-1,'right')]:
         base.arm(a,s,prefix)
         base.leg(a,s,prefix)
+        if hasattr(look,'foot'):
+            look.foot(Atelier(out),s,prefix)
+        if hasattr(look,'hand'):
+            look.hand(Atelier(out),s,prefix)
     look.build(Atelier(out))
+
+
+def skirt(x,y,z,front=.78,rise=165):
+    # Unlike a split coat, both thighs carry the centre pleat. The front
+    # panel lifts over a bent knee before the pleats under the sacrum.
+    if y >= 785:
+        return torso(x,y,z)
+    side=smooth(.5+x/154)
+    lift=smooth((785-y)/rise)*(.41+(front-.41)*smooth((z+105)/209))
+    return {'hips':1-lift,'leftUpperLeg':lift*side,'rightUpperLeg':lift*(1-side)}
 
 
 def collar(x,y,z):
@@ -208,8 +226,7 @@ class Astronomer:
             return (weight*(15*cos(8*t)+115*max(0,-cos(t))**12 + 16*cos(t)),
                     swing, swing*1.07)
         def edge(x,y,z):
-            return joint('hips','leftUpperLeg' if x>=0 else 'rightUpperLeg',
-                         .87*smooth((779-y)/123)*smooth(abs(x)/76))
+            return skirt(x,y,z,.65,135)
         a.cut('Petticoat • scallops',[(608,216,169,0,0),(611,236,192,0,0),
               (621,247,195,0,0),(632,238,189,0,0),(641,246,195,0,0),
               (654,236,191,0,-2),(670,217,163,0,-3),(694,208,142,0,-2),(728,174,130,0,0)],

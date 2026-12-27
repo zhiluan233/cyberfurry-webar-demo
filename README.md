@@ -1,6 +1,10 @@
 # CyberFurry WebAR Demo
 
-面向 Android Chrome / ARCore 的 WebXR VRM 角色演示。打开后先载入白狐「雪岚」。在桌面和手机上，可以带着四位伙伴游览九张地图、试动作、换装、合影和收集旅行印章，也可以导入自己的 VRM。部分代码与角色资产由 AI 辅助制作。
+面向 Android Chrome / ARCore 的 WebXR VRM 角色演示。打开后先载入白狐「雪岚」。在桌面和手机上，可以带着十位伙伴游览九张地图、试动作、换装、合影和收集旅行印章，也可以导入自己的 VRM。部分代码与角色资产由 AI 辅助制作。
+
+[![十位伙伴的头部和全身 WebGL 渲染](docs/companions.webp)](docs/companion-views.webp)
+
+[同机位正侧背三视图](docs/companion-views.webp) · [内置角色与工程文件](#编辑内置角色) · [浏览器验收记录](docs/browser-qa.md)
 
 ## 运行与验证
 
@@ -25,7 +29,7 @@ npm run preview
 
 ## 九站旅行
 
-1. 点击头像打开「角色」。选「加入队伍」后点一位伙伴，或「召集全员」。选「原地换角」可以把当前内置角色换成尚未入队的伙伴，保留站位、身高和挂件。点已在队伍里的头像会切换焦点。
+1. 点击头像打开「角色」。选「加入队伍」后点一位伙伴，或「召集全员」。选「原地换角」可以把当前内置角色换成尚未入队的伙伴，保留站位、身高和挂件。点已在队伍里的头像会切换焦点。召集全员时保留当前角色，进入合影后按身高和画面宽高比分排。
 2. 打开左上角地图或「沙盒 → 旅行地图」。点实景卡片，再选「前往打卡」。可以用摇杆、方向键或取消按钮接管移动。到达后会盖章、触发当地事件并转入拍照，手动走到目的地也能盖章。
 3. 合影时可以换姿势、重播事件，按「定格」后仍能拖动镜头。导出普通 PNG、透明立绘或带站名、日期与印章的明信片。退出队伍合影会恢复拍摄前的站位、姿势和镜头。
 4. 点击旅行地图旁的印章计数，查看或保存 1080 × 1350 的旅行手账。集齐九枚可解锁金色纪念版。浏览器只在本地记录地图编号，禁用本地存储时进度保留到关页或刷新。
@@ -46,6 +50,10 @@ npm run preview
 
 打开「调试设置 → 画质与性能」。初始为「自动」，会根据触屏设备的内存提示和持续帧耗时调节分辨率、阴影和后期。可手动选「精细」「均衡」「省电」。省电档最高 30 帧，手动选择会保存在本机。拍照会在像素预算内临时提高输出分辨率，录制期间保持画布尺寸。WebXR 使用设备提供的帧缓冲。
 
+iOS 和 iPadOS 预览保留高密度输出。以 390 × 844、3 倍像素比的 iPhone 为例，电影光影模式均衡档绘制 1170 × 2532，省电档的场景采样为 877 × 1899。自动档持续吃紧时会降低场景采样和阴影精度，性能恢复后逐档调回。画质面板显示当前场景的采样尺寸。设备像素比、窗口大小和总像素预算都会限制分辨率。「复古掌机像素」滤镜会主动降低像素密度，切回「标准画质」即可恢复。
+
+左手推摇杆移动，右手在画面空白处拖动转向。两根手指都在画面内时，跟拍镜头可以双指缩放。离开页面或触控被系统中断时，摇杆会回中。
+
 手机默认载入 `*.mobile.vrm`，精细档下次载入角色时使用完整版。轻量版保留相同的骨架和表情，下载失败或文件不完整时会尝试完整版。多人按顺序载入，配置的动画源只解析一次，再为每个骨架生成独立片段。除公园外，手机只缓存最近一张主题地图，桌面缓存三张，切回已释放的场景会恢复本次会话的道具摆位。
 
 ## 角色与画面
@@ -56,16 +64,26 @@ npm run preview
 
 ### 编辑内置角色
 
-| 角色 | 身份 | Blender 4.2 工程 | 资源名 |
-| --- | --- | --- | --- |
-| 雪岚 · 白狐 | 巡游信使 | [yuki.blend](art/yuki.blend) | `yuki` |
-| 栀夏 · 小熊猫 | 灯塔领航员 | [natsu.blend](art/natsu.blend) | `natsu` |
-| 铃月 · 垂耳兔 | 极光观测员 | [luna.blend](art/luna.blend) | `luna` |
-| 青砚 · 青龙 | 云涧守望者 | [yan.blend](art/yan.blend) | `yan` |
+| 角色 | 身份 | 设定身高 | 轮廓与五官 | Blender 4.2 工程 | 资源名 |
+| --- | --- | ---: | --- | --- | --- |
+| 雪岚 · 白狐 | 巡游信使 | 1.65 m | 尖耳、收窄的颊线与蓬松白尾 | [yuki.blend](art/yuki.blend) | `yuki` |
+| 栀夏 · 小熊猫 | 灯塔领航员 | 1.39 m | 圆颊、短吻、紧凑躯干与环纹尾 | [natsu.blend](art/natsu.blend) | `natsu` |
+| 铃月 · 垂耳兔 | 极光观测员 | 1.72 m | 一垂一立的长耳、细肩与长腿 | [luna.blend](art/luna.blend) | `luna` |
+| 青砚 · 青龙 | 云涧守望者 | 1.86 m | 长鼻梁、龙须、高挑肩背与长尾 | [yan.blend](art/yan.blend) | `yan` |
+| 砾川 · 棕熊 | 山屋烘焙师 | 1.57 m | 宽吻、低眉、厚臂与圆腹 | [ishi.blend](art/ishi.blend) | `ishi` |
+| 朔风 · 灰狼 | 雪线救援员 | 1.94 m | 窄长口鼻、冷峻眉眼与宽肩 | [saku.blend](art/saku.blend) | `saku` |
+| 曜斑 · 孟加拉虎 | 街头鼓手 | 1.64 m | 上挑眼尾、宽颧、短腰与有力前臂 | [kora.blend](art/kora.blend) | `kora` |
+| 穗宁 · 梅花鹿 | 林间采药师 | 1.82 m | 长脸、细颈、分枝角与细蹄 | [nagi.blend](art/nagi.blend) | `nagi` |
+| 澄羽 · 翠鸟 | 滑翔飞行员 | 1.68 m | 分合鸟喙、后掠羽冠、翼臂与爪足 | [sora.blend](art/sora.blend) | `sora` |
+| 泡芙 · 六角螈 | 珊瑚研究员 | 1.28 m | 宽笑口、外鳃、短肢与扁尾 | [puff.blend](art/puff.blend) | `puff` |
 
-[Blender 4.2 工程](art/yuki.blend) 保留细分前的网格、骨骼权重、`Pigment` 顶点色和表情形态键。可在编辑模式用 `Select ·` 开头的顶点组选中部件。网页加载的是 [VRM 1.0](public/assets/models/yuki.vrm)，含 22 个人形骨骼和一根独立尾骨。面部支持眨眼、微笑、生气、惊讶和张嘴。角色库仅用于观察比例与轮廓，工程没有链接或打包参考模型。
+[十个 Blender 4.2 工程](art/)保留细分前的网格、骨骼权重、`Pigment` 顶点色和表情形态键。可在编辑模式用 `Select ·` 开头的顶点组选中部件。网页加载的是 [VRM 1.0 模型](public/assets/models/)，含 22 个人形骨骼和一根独立尾骨。面部支持眨眼、微笑、生气、惊讶和张嘴。角色库仅用于观察比例与轮廓，工程没有链接或打包参考模型。
 
-启动 `npm run dev` 后，打开 [多视角检查页](http://localhost:5173/tools/character/review.html) 可以复查当前 VRM。页面固定每组动作的时间点，分别输出全身、头部、俯仰、表情、眨眼、动作、服装和肩部八组画面。可以切换五种光照。用 `?view=blink&light=day` 检查眨眼与表情叠加，或用 `?view=arms&light=studio` 检查抬臂。「旅拍」会按九个打卡点分别渲染正面、两侧和背面，例如 [铃月轻量版](http://localhost:5173/tools/character/review.html?model=luna&compact=1&view=travel)。[目的地预览](http://localhost:5173/tools/worlds/review.html)使用场景本身生成选图图像。这两个检查页只在开发环境使用。
+启动 `npm run dev` 后，打开[多视角检查页](http://localhost:5173/tools/character/review.html) 可以复查当前 VRM。选择角色、轻量版开关和光照条件，分别查看全身、头部、俯仰、表情、眨眼、动作、服装、步态、肩部和旅拍。十组共 240 个固定时间点与视角的组合，另有单独的头像导出页。
+
+[步态检查](http://localhost:5173/tools/character/review.html?model=nagi&compact=1&view=stride)会在行走、跑步各八个时刻拍四个角度，方便检查膝盖与衣摆。用 `?view=blink&light=day` 检查眨眼与表情叠加，或用 `?view=arms&light=studio` 检查抬臂。「旅拍」会按九个打卡点分别渲染正面、两侧和背面，例如 [铃月轻量版](http://localhost:5173/tools/character/review.html?model=luna&compact=1&view=travel)。
+
+[目的地预览](http://localhost:5173/tools/worlds/review.html)使用场景本身生成选图图像。这两个检查页只在开发环境使用。
 
 以下命令从 [角色脚本](tools/character/) 重新生成 `dist/character/yuki.blend` 并写入网页使用的 VRM。需先安装 Blender 4.2，按本机路径调整可执行文件。脚本不会读取或覆盖 `art/yuki.blend` 中的手动修改。直接编辑该工程后，需要另行导出 VRM。
 
@@ -73,7 +91,7 @@ npm run preview
 & 'D:\Blender 4.2\blender.exe' --background --factory-startup --python-exit-code 1 --python tools/character/export_vrm.py
 ```
 
-在命令末尾加 `-- --avatar natsu` 可指定要生成的角色，另两个新角色分别用 `luna` 和 `yan`。每次生成都会写入 `dist/character/<资源名>.blend` 和 `public/assets/models/` 下的两份 VRM。使用 `-- --avatar yuki --compact-only` 可以只生成轻量版。
+在命令末尾加 `-- --avatar natsu` 可指定要生成的角色，将 `natsu` 换成上表任意资源名即可。每次生成都会写入 `dist/character/<资源名>.blend` 和 `public/assets/models/` 下的两份 VRM。使用 `-- --avatar yuki --compact-only` 可以只生成轻量版。
 
 ## 预览操作
 
@@ -98,7 +116,7 @@ Gizmo 拖动暂停物理与任务推进，保留行为、目标和路线；松�
 
 移动速度允许设置为 **0 m/s**，此时停止角色自主位移，暂停巡展计时；恢复正值后可继续。滑块设置的是基础速度，不同步态会乘以各自动作的速度系数。待机呼吸、重力、手动跳跃及独立 VRMA 播放不属于该速度的暂停范围。
 
-可选择本地 `.vrm`，或包含 VRM 扩展的 `.glb`。普通无 VRM 人形信息的 GLB 不作为角色载入。`npm run dev` 中提供带独立肘、膝、踝、脚趾关节的开发测试角色；`npm run build` 会排除该实现与入口。角色与动画文件只在当前浏览器内读取，不会上传。
+可选择本地 `.vrm`，或包含 VRM 扩展的 `.glb`。手机的「添加」与「替换」会让文件选择器显示所有文件，选中后再校验实际格式，避免系统把未知类型的 `.vrm` 置灰。普通无 VRM 人形信息的 GLB 不作为角色载入。`npm run dev` 中提供带独立肘、膝、踝、脚趾关节的开发测试角色；`npm run build` 会排除该实现与入口。角色与动画文件只在当前浏览器内读取，不会上传。
 
 ## 两种抵达目标的方法
 

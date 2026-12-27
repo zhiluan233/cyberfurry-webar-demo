@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ThemedMapResult } from '../themed-maps';
 import { createParkFoliage } from '../park-scenery';
 import { Brush, TAU, type Point } from './brush';
@@ -12,12 +13,17 @@ function sanctuary(site: Site, map: ThemedMapResult) {
   const a = new Brush(), filigree = new Brush(), stars = new Brush();
   const slate = 0x6e8093, ivory = 0xc5cacf;
   // Stepped voussoirs, gold inlay and a broken side arcade frame the floating crystal.
+  // Cut along the radius of the arch. Rectangular stones overlap along
+  // the intrados, leaving two differently coloured faces at the same depth.
+  const step = Math.PI / 19, radius = 4.42;
+  const chord = (r: number) => 2 * r * Math.tan(step / 2) - .012;
   for (let i = 0; i < 19; i++) {
-    const t = (i + .5) * Math.PI / 19;
-    a.at([4.42 * Math.cos(t), 3.27 + 4.42 * Math.sin(t), -15.6], 0, () => {
-      a.box(i % 2 ? slate : ivory, 0, 0, 0, .715, .77, 1.06);
-      a.box(navy, 0, .147, .58, .707, .183, .21);
-      a.box(gold, 0, .142, .698, .707, .044, .048);
+    const t = (i + .5) * step;
+    a.at([radius * Math.cos(t), 3.27 + radius * Math.sin(t), -15.6], 0, () => {
+      a.wedge(i % 2 ? slate : ivory, chord(radius - .385), chord(radius + .385), .77, 1.06);
+      // Let the capital's gold band pass in front of the first inlay.
+      a.box(navy, 0, .147, .568, .707, .183, .19);
+      a.box(gold, 0, .142, .694, .695, .044, .076);
       if (i % 3 === 0) {
         a.box(navy, 0, .05, .525, .21, .69, .486);
         a.oval(gold, 0, -.105, .791, .076, .117, .061, 7);
@@ -31,7 +37,7 @@ function sanctuary(site: Site, map: ThemedMapResult) {
       a.box(slate, x, h * .41, z + .54, .57, h * .73, .092);
       a.box(navy, x, h * .41, z + .63, .161, h * .71, .082);
       for (const y of [.3, h - .36, h - .06]) {
-        a.box(slate, x, y, z, 1.17, .41, 1.36);
+        a.box(slate, x, y, z, 1.17, y === .3 ? .41 : .298, 1.36);
         a.box(gold, x, y + .04, z, 1.18, .064, 1.37);
       }
       if (i === 2) a.at([x - 1.14 * s, h + .9, z], 0, () => a.box(ivory, 0, 0, 0, 4.27, .642, 1.191), 1, 0, -s * .326);
@@ -40,7 +46,13 @@ function sanctuary(site: Site, map: ThemedMapResult) {
         const dx = (j - 1) * .327;
         const dy = h - 1.4 - site.random() * 1.82;
         a.curve(pine, [[x + dx, h + .1, z + .51], [x + dx + .13, h - .56, z + .84], [x + dx - .2, dy, z + .92]], .035);
-        for (let k = 0; k < 9; k++) a.oval(k % 2 ? pine : leaf, x + dx + Math.cos(k * 3) * .17 - .054, dy + (h - dy) * k / 9, z + .87, .135, .194, .094, 6);
+        // Stagger adjacent tendrils in depth. Parallel facets on overlapping
+        // leaves can otherwise fall in a single depth-buffer bin at a distance.
+        for (let k = 0; k < 9; k++) {
+          const layer = .82 + j * .052 + .019 * Math.sin(k * 1.3 + j);
+          a.oval(k % 2 ? pine : leaf, x + dx + Math.cos(k * 3) * .17 - .054,
+            dy + (h - dy) * k / 9, z + layer, .135, .194, .094, 6);
+        }
       }
     }
     for (let i = 0; i < 7; i++) {
@@ -80,9 +92,11 @@ function sanctuary(site: Site, map: ThemedMapResult) {
         const t = i * TAU / 16;
         filigree.at([0, 0, 0], 0, () => {
           filigree.at([0, 1.884, 0], 0, () => filigree.box(i % 2 ? gold : navy, 0, 0, 0, .224, .224, .095), 1, 0, Math.PI / 4);
-          stars.at([0, 1.88, .067], 0, () => stars.box(0x7affef, 0, 0, 0, .105, .105, .048), 1, 0, Math.PI / 4);
           if (i % 2 === 0) filigree.surface(2, 1, (u, v) => [(u - .5) * .27 * (1 - v), 2.09 + v * .634, 0, u === 0 ? brass : gold]);
         }, 1, 0, t);
+        // The emissive batch has its own transform, independent of the metal rim.
+        stars.at([-1.884 * Math.sin(t), 1.884 * Math.cos(t), .067], 0,
+          () => stars.box(0x7affef, 0, 0, 0, .105, .105, .048), 1, 0, t + Math.PI / 4);
       }
       const wheel = new THREE.Group();
       const light = new THREE.MeshBasicMaterial({ vertexColors: true });
@@ -307,24 +321,49 @@ function skyline(site: Site, map: ThemedMapResult) {
     post.userData.movableId = id;
     object.add(post);
   }
-  for (let i = 0; i < 35; i++) {
-    const angle = i * TAU / 35;
+  // At 43 metres, separate neon rails can be narrower than a phone pixel.
+  // Bake one linear-light column per tower. The continuous falloff preserves
+  // the integrated brightness of a 77 mm strip as it crosses pixel centres.
+  const towers: THREE.BoxGeometry[] = [];
+  const columns = 35, rows = 512;
+  const pixels = new Uint8Array(columns * rows * 4);
+  for (let i = 0; i < columns; i++) {
+    const angle = i * TAU / columns;
     const x = Math.cos(angle) * 43, z = Math.sin(angle) * 43, h = 8 + site.random() * 22;
-    const color = [pink, cyan, 0x677adb][i % 3];
-    city.box(i % 2 ? 0x254162 : 0x3a396a, x, h * .5 - 5, z, 6.1, h, 5.5);
+    const color = new THREE.Color([pink, cyan, 0x677adb][i % 3]);
+    const wall = new THREE.BoxGeometry(6.1, h, 5.5);
+    const tint = new THREE.Color(i % 2 ? 0x254162 : 0x3a396a);
+    const { position, uv } = wall.attributes;
+    const paint = new THREE.BufferAttribute(new Float32Array(3 * position.count), 3);
+    for (let j = 0; j < position.count; j++) {
+      uv.setXY(j, (i + .5) / columns, (h * .5 - position.getY(j)) / 32);
+      paint.setXYZ(j, tint.r, tint.g, tint.b);
+    }
+    wall.setAttribute('color', paint);
+    towers.push(wall.translate(x, h * .5 - 5, z));
     city.post(steel, x, h - 4, z, .064, 3.82, 5);
     neon.oval(pink, x, h - 2.01, z, .115, .198, .115, 6);
     for (let k = 0; k < 12; k++) {
-      if (site.random() > .26) neon.box(color, x, h - 6 - k * 1.24, z, 6.124, .077, 5.542);
+      if (site.random() <= .26) continue;
+      const line = (1 + k * 1.24) * rows / 32;
+      for (let row = Math.floor(line) - 3; row <= Math.floor(line) + 3; row++) {
+        const gain = 255 * .58 * Math.exp(-.5 * ((row + .5 - line) / .85) ** 2);
+        pixels.set([color.r * gain, color.g * gain, color.b * gain, 255], 4 * (row * columns + i));
+      }
     }
   }
+  const bands = new THREE.DataTexture(pixels, columns, rows);
+  bands.magFilter = bands.minFilter = THREE.LinearFilter;
+  bands.needsUpdate = true;
+  const walls = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffffff, emissiveMap: bands });
+  site.group.add(new THREE.Mesh(mergeGeometries(towers), walls));
   city.box(steel, 0, 5.82, -19.62, 47, .72, 1.61);
   for (let i = -3; i <= 3; i++) {
     const x = i * 6.82;
     city.box(steel, x, 2.56, -19.62, .675, 6.42, 1.36);
     for (const s of [-1, 1]) city.line(steel, [x, 3.16, -19.62], [x + s * 2, 5.7, -19.62], .392, 0);
   }
-  for (const y of [5.529, 6.152]) neon.box(y > 6 ? pink : cyan, 0, y, -18.804, 47, .072, .053);
+  for (const y of [5.529, 6.152]) neon.box(y > 6 ? pink : cyan, 0, y, -18.804, 46.96, .072, .053);
   for (const s of [-1, 1]) {
     // Inset city markings and fine power lines above the parapet.
     for (let i = 0; i < 11; i++) {
@@ -374,6 +413,7 @@ function skyline(site: Site, map: ThemedMapResult) {
     metro.visible = pass <= 1;
     metro.position.set(62 * pass - 31, 6.861, -19.62);
     leds.color.setScalar(age < 9 ? 1.851 + .533 * Math.sin(time * 4.5) : 1.03);
+    walls.emissiveIntensity = leds.color.r;
     rain.visible = night;
     if (!night) return;
     for (let i = 0; i < count; i++) {

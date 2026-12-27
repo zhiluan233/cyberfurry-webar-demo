@@ -164,8 +164,8 @@ function makeHelper(group: THREE.Group, colliders: THREE.Mesh[], movables: Map<s
       back.userData.benchId = bid;
       addBox(g, -0.6, 0.2, 0, 0.1, 0.4, 0.44, legMat, true).userData.benchId = bid;
       addBox(g, 0.6, 0.2, 0, 0.1, 0.4, 0.44, legMat, true).userData.benchId = bid;
-      addBox(g, -0.6, 0.6, -0.22, 0.08, 0.36, 0.08, legMat, false);
-      addBox(g, 0.6, 0.6, -0.22, 0.08, 0.36, 0.08, legMat, false);
+      // The mounting tabs sit inside the backrest on both sides.
+      for (const sx of [-.6, .6]) addBox(g, sx, .6, -.22, .08, .36, .056, legMat, false);
     }
     group.add(g);
     registerMovable(g, label);
@@ -272,7 +272,9 @@ function buildSakuraShrine(): ThemedMapResult {
   // Elevated Shrine Pavilion with walkable steps
   for (let i = 0; i < 4; i += 1) {
     const h = (i + 1) * 0.2;
-    addBox(group, 0, h / 2, -5.6 - i * 0.52, 3.4, h, 0.52, stoneMat, true);
+    // The last tread meets the pavilion edge at z = -7.4.
+    const depth = i === 3 ? .5 : .52;
+    addBox(group, 0, h / 2, -5.34 - i * .52 - depth / 2, 3.4, h, depth, stoneMat, true);
   }
   addBox(group, 0, 0.4, -10.5, 9.6, 0.8, 6.2, warmWood, true);
   addBox(group, 0, 2.5, -12.1, 7.4, 3.4, 2.8, facade, true);
@@ -429,12 +431,14 @@ function buildCyberRooftop(): ThemedMapResult {
   colliders.push(floor);
   group.add(floor);
 
-  // Glowing perimeter safety parapet
-  for (const s of [-16.6, 16.6]) {
-    addBox(group, s, 0.55, 0, 0.35, 1.1, 33.4, steelMat, true);
-    addBox(group, s, 1.14, 0, 0.38, 0.06, 33.4, cyanNeon, false);
-    addBox(group, 0, 0.55, s, 33.4, 1.1, 0.35, steelMat, true);
-    addBox(group, 0, 1.14, s, 33.4, 0.06, 0.38, pinkNeon, false);
+  // Butt the side rails against the end rails. Overlapping horizontal faces
+  // otherwise switch between cyan and pink at all four corners when orbiting.
+  const span = 33.2;
+  for (const s of [-span / 2, span / 2]) {
+    addBox(group, s, 0.55, 0, 0.35, 1.1, span - .35, steelMat, true);
+    addBox(group, s, 1.14, 0, 0.38, 0.06, span - .38, cyanNeon, false);
+    addBox(group, 0, 0.55, s, span + .35, 1.1, 0.35, steelMat, true);
+    addBox(group, 0, 1.14, s, span + .38, 0.06, 0.38, pinkNeon, false);
   }
 
   // Elevated Neon Catwalk with walkable steps

@@ -169,7 +169,7 @@ function observatory(site: Site, center: Point) {
         a.box(bronze, 0, 1.54, 2.51, .85, .12, .22);
         a.box(pale, 0, 1.61, 2.58, .854, .07, .14);
         a.box(steelBlue, 0, 2.2, 2.64, .047, 1.2, .05);
-        a.box(steelBlue, 0, 2.46, 2.64, .65, .061, .05);
+        a.box(steelBlue, 0, 2.46, 2.655, .65, .061, .05);
         a.line(gold, [0, 3.21, 3], [0, 3.77, 3], .032);
         a.line(steelBlue, [0, 2.72, 2.48], [0, 3.14, 3.02], .048);
         a.post(pale, 0, 3.785, 3, .047, .08, 6);
@@ -179,7 +179,7 @@ function observatory(site: Site, center: Point) {
     }
     a.at([0, 3.72, 0], 0, () => a.ring(bronze, 0, 0, 0, 3, .045, 32), 1, Math.PI / 2);
     // Half-buried entrance gallery and service staircase.
-    a.box(steelBlue, -2.7, .59, .02, 3.2, 1.78, 2.91);
+    a.box(steelBlue, -2.7, .58, .02, 3.2, 1.75, 2.91);
     a.box(pale, -2.98, 1.54, 0, 3.11, .245, 3.46);
     for (let i = 0; i < 3; i++) {
       a.box(navy, -3.89 + i * .63, .81, 1.52, .48, .94, .15);
@@ -318,15 +318,17 @@ function terrace(site: Site) {
       site.movable(housing, '雪夜暖灯');
     }
     for (const side of [false, true]) {
-      const span = side ? 7.46 : 8.89;
+      const span = side ? 7.35 : 8.87;
       a.at(side ? [8.87 * s, 0, 2.5] : [0, 0, 2.5 + s * 7.35], side ? Math.PI / 2 : 0, () => {
-        a.box(stone, 0, .153, 0, span * 2, .306, .36);
-        a.box(pale, 0, .306, 0, span * 2, .11, .42);
+        a.box(stone, 0, .153, 0, span * 2 + (side ? -.36 : .36), .306, .36);
+        a.box(pale, 0, .306, 0, span * 2 + (side ? -.42 : .42), .11, .42);
         for (let i = -6; i <= 6; i++) {
           const x = span * i / 6;
-          a.post(steelBlue, x, .639, 0, .103, .754, 8);
-          a.post(gold, x, .918, 0, .117, .096, 8);
-          a.oval(pale, x, 1.045, 0, .164, .09, .153, 8);
+          if (!side || Math.abs(i) < 6) {
+            a.post(steelBlue, x, .639, 0, .103, .754, 8);
+            a.post(gold, x, .918, 0, .117, .096, 8);
+            a.oval(pale, x, 1.045, 0, .164, .09, .153, 8);
+          }
           if (i === 6) continue;
           for (const y of [.53, .978]) a.line(navy, [x, y, 0], [x + span / 6, y, 0], .042);
           a.ring(bronze, x + span / 12, .74, 0, .197, .026, 12);

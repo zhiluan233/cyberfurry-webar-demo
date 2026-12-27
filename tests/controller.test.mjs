@@ -171,3 +171,27 @@ test('legacy shade repair is reversible and preserves authored maps, tint, and V
   assert.equal(setLegacyShadeCompatibility(scene,false,true),1); assert.equal(legacy.shadeMultiplyTexture,null);
   setLegacyShadeCompatibility(scene,true,true); assert.equal(legacy.shadeMultiplyTexture,legacy.map);
 });
+
+test('a first-person strafe maintains its heading as the camera follows the actor', () => {
+  const { character, camera, world } = setup();
+  const observer = camera.position.clone();
+  character.joystick.set(1, 0);
+  const heading = character.root.rotation.y;
+  for (let frame = 0; frame < 120; frame++) {
+    camera.rotation.set(0, Math.PI + character.root.rotation.y, 0, 'YXZ');
+    character.update(1 / 60, camera, null, world, observer);
+  }
+  assert.ok(character.position.x < -1);
+  assert.ok(Math.abs(character.position.z) < 1e-7);
+  assert.equal(character.root.rotation.y, heading);
+});
+
+test('an unknown file from the open mobile picker leaves the current actor loaded', async () => {
+  const { character } = setup();
+  const visual = character.getVisualRoot();
+  for (const name of ['test.vrm', 'test.glb', 'file']) {
+    await assert.rejects(character.loadFile(new File(['<html>'], name)), /请选择完整的 VRM/);
+    assert.equal(character.loaded, true);
+    assert.equal(character.getVisualRoot(), visual);
+  }
+});

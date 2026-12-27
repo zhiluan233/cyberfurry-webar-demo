@@ -20,17 +20,18 @@ function glazedRoof(a: Brush, span: number, height: number, top: number, compact
     const count = compact ? 12 : 18;
     a.surface(count, 7, (u, v) => [...point(u, v, 0), v === 0 ? eave : v < .2 ? jade : 0x385369]);
     a.surface(count, 2, (u, v) => [...point(u, 0, -.2 + v * .21), v === .5 ? gold : v === 0 ? red : deep]);
-    for (let i = 0; i <= count; i++) {
+    // Shared corner ribs and diagonal rafters belong to one roof face.
+    for (let i = 0; i < count; i++) {
       const u = i / count;
-      const ridge = i === 0 || i === count;
+      const ridge = i === 0;
       const path = Array.from({ length: 6 }, (_, k) => point(u, k / 5, ridge ? .08 : .028));
       a.curve(ridge ? bronze : 0x498083, path, ridge ? .079 : .039, compact ? 5 : 8, 4);
     }
     const h = height * .31;
     a.curve(gold, [[span * .86, h * .84, span * .86], [span, h + .08, span], [span * 1.06, h + .16, span * 1.06], [span * 1.08, h + .46, span * 1.08]], .056, 9, 5);
     a.oval(gold, span * 1.08, h + .46, span * 1.08, .073, .083, .073, 7);
+    a.line(wood, [span * .53, -.43, span * .53], [span * .93, h - .13, span * .93], .14, 0);
     for (const s of [-1, 1]) {
-      a.line(wood, [s * span * .53, -.43, span * .53], [s * span * .93, h - .13, span * .93], .14, 0);
       a.line(vermilion, [s * span * .47, -.226, span * .59], [s * span * .71, -.145, span * .95], .116, 0);
     }
   });
@@ -60,18 +61,20 @@ function pavilion(a: Brush, lamp: Brush, center: Point, scale: number, levels: n
         }
         for (let k = 0; k < 4; k++) part.at([0, y, 0], k * Math.PI / 2, () => {
           const r = radius, w = r * .393;
+          if (part === a) {
+            a.box(red, 0, .249, r, w * 4, .482, .17);
+            a.box(bronze, 0, .473, r, w * 4 + .034, .047, .21);
+            a.box(wood, 0, 1.02, r * .927, w * 4, .069, .053);
+            a.box(wood, 0, height - .617, r * .94, w * 4, .063, .067);
+          }
           for (let i = -2; i <= 2; i++) {
             if (part === a) {
               a.post(vermilion, i * w, height * .5, r, .089, height, 8);
               for (const y1 of [.174, height - .49, height - .36]) a.post(gold, i * w, y1, r, .109, .07, 8);
               a.box(wood, i * w, height - .346, r, .32, .168, .425);
-              a.box(red, i * w, height - .23, r, .538, .109, .52);
-              a.box(jade, i * w, height - .11, r, .61, .092, .61);
+              a.box(red, i * w, height - .23, r, Math.min(.538, w - .01), .109, .52);
+              a.box(jade, i * w, height - .11, r, Math.min(.61, w - .006), .092, .61);
               if (i === 2) continue;
-              a.box(red, (i + .5) * w, .245, r, w, .49, .17);
-              a.box(bronze, (i + .5) * w, .473, r, w, .047, .21);
-              a.box(wood, (i + .5) * w, 1.02, r * .927, w, .069, .053);
-              a.box(wood, (i + .5) * w, height - .617, r * .94, w, .063, .067);
               if (k === 0 || !compact) for (const dx of [.25, .5, .75]) a.box(wood, (i + dx) * w, height * .5, r * .94, .028, height * .78, .032);
             } else if (i < 2) lamp.box((i + j) % 3 ? silk : 0xffcd78, (i + .5) * w, height * .5, r * .906, w * .92, height * .77, .056);
           }
@@ -331,17 +334,20 @@ function courtyard(site: Site) {
   const a = new Brush();
   for (const s of [-1, 1]) {
     for (const side of [false, true]) {
-      const span = side ? 7.35 : 8.86;
+      const span = side ? 7.36 : 8.87;
       a.at(side ? [s * 8.87, 0, 2.5] : [0, 0, 2.5 + s * 7.36], side ? Math.PI / 2 : 0, () => {
-        a.box(stone, 0, .098, 0, span * 2, .19, .32);
-        a.box(pale, 0, .211, 0, span * 2, .046, .36);
-        a.box(red, 0, .627, 0, span * 2, .065, .089);
-        a.box(wood, 0, .454, 0, span * 2, .047, .07);
+        const length = (depth: number) => span * 2 + (side ? -depth : depth);
+        a.box(stone, 0, .098, 0, length(.32), .19, .32);
+        a.box(pale, 0, .211, 0, length(.36), .046, .36);
+        a.box(red, 0, .627, 0, length(.089), .065, .089);
+        a.box(wood, 0, .454, 0, length(.07), .047, .07);
         for (let i = -6; i <= 6; i++) {
           const x = i * span / 6;
-          a.post(pale, x, .525, 0, .116, .67, 8);
-          a.post(stone, x, .763, 0, .144, .058, 8);
-          a.oval(pale, x, .889, 0, .117, .129, .117, 8);
+          if (!side || Math.abs(i) < 6) {
+            a.post(pale, x, .525, 0, .116, .67, 8);
+            a.post(stone, x, .763, 0, .144, .058, 8);
+            a.oval(pale, x, .889, 0, .117, .129, .117, 8);
+          }
           if (i < 6) for (let j = 0; j < 3; j++) a.box(wood, x + (j + .5) * span / 18, .338, 0, .055, .25, .048);
         }
       });

@@ -13,6 +13,17 @@ import { MapCache } from '../src/map-cache.ts';
 
 const config = JSON.parse(readFileSync(new URL('../public/config/character.json', import.meta.url)));
 
+test('the sanctuary wheel distributes luminous inlays over all 16 seats', () => {
+  const map = createThemedMap('hero-sanctuary', true);
+  const { position } = map.group.getObjectByName('Resonance').geometry.attributes;
+  const seats = new Set();
+  for (let i = 0; i < position.count; i++) {
+    const angle = Math.atan2(position.getX(i), position.getY(i));
+    seats.add((16 + Math.round(8 * angle / Math.PI)) % 16);
+  }
+  assert.equal(seats.size, 16);
+});
+
 test('map cache releases owned GPU resources and restores moved objects and bench seats', () => {
   const scene = new THREE.Scene();
   const cache = new MapCache(1);

@@ -42,8 +42,12 @@ def mix(a, b, t):
 
 
 def cheek_arc(x, depth, row):
-    _, _, front, back, projection, spread = row
-    return ((front+back) + (front-back)*depth)*.5 + projection*exp(-(x/spread)**2)*max(0,depth)
+    _, _, front, back, projection, spread, *details = row
+    power, pad = details or (2, 0)
+    dome = ((front+back) + (front-back)*depth)*.5
+    bridge = projection*exp(-abs(x/spread)**power)
+    # Some species have paired, plump whisker pads either side of the philtrum.
+    return dome + (bridge + pad*exp(-((abs(x)-spread*.53)/(spread*.43))**2))*max(0,depth)
 
 
 def surface(x, y, profile=PROFILE):
@@ -132,12 +136,16 @@ def cheeks(out, design=None):
     verts, c = [], []
     if design:
         nose = design.nose
+        if not nose:
+            return
     for y,w,z,d,shade in nose:
         for i in range(20):
             a = i*pi/10
             verts.append((w*sin(a)*.001,(y+1.3*sin(a)**2)*.001,(z+d*cos(a))*.001))
             c.append(shade)
     out.add('Nose',verts,grid(20,len(nose)),c,'head',subdiv=1)
+    if design:
+        return
 
     # All expressions follow the chin, including the tongue as it drops.
     def mouth(expression):
@@ -155,9 +163,6 @@ def cheeks(out, design=None):
                 gap = {'aa':18,'happy':12,'surprised':15}.get(expression,2.8)
                 opening = 6 if rounded else 1.2
                 y = base + (opening-(1-row/3)*gap)*(1-t*t)**.60
-                if design:
-                    x *= design.smile_width
-                    y += design.smile_curve*t*t
                 v.append((x*.001,y*.001,(surface(x,y,profile)+2)*.001))
         return v
     out.add('Smile',mouth(''),grid(33,4,False),[0x421B36]*33+[0xAD495F]*33+[0x301831]*66,'head',

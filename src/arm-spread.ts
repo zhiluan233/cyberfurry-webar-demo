@@ -42,7 +42,7 @@ export class ArmSpread {
     this.applied = false;
   }
 
-  apply(fitGuide = false): void {
+  apply(fitGuide = false, clearance = .18): void {
     if ((!this.degrees && !fitGuide) || this.applied) return;
     for (const { bone, unadjusted, axis, outward, shoulder, originalShoulder } of this.arms) {
       unadjusted.copy(bone.quaternion);
@@ -50,8 +50,8 @@ export class ArmSpread {
       let spread = THREE.MathUtils.degToRad(this.degrees);
       if (fitGuide && shoulder) {
         const height = this.direction.copy(outward).applyQuaternion(unadjusted).applyQuaternion(originalShoulder).dot(this.up);
-        // Leave room for the guide's flared jacket below its narrow shoulders.
-        spread += .18 * THREE.MathUtils.smoothstep(-height, .79, .98);
+        // Make room for a wide waist, a flared jacket or a pleated skirt.
+        spread += clearance * THREE.MathUtils.smoothstep(-height, .79, .98);
         // Rotate the clavicle into a raised pose. Undo that rotation on the
         // humerus so the arm keeps the direction specified by the pose editor.
         const lift = .34 * THREE.MathUtils.smoothstep(height, -.38, .6);

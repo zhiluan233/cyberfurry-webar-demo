@@ -1,12 +1,13 @@
 import { Euler, Quaternion, Vector3 } from 'three';
+import type { Companion } from './companions';
 import type { PoseController, PosePresetId } from './pose-editor';
 
 type Direction = [number, number, number];
 type ArmLine = [Direction, Direction];
 
 // Directions from shoulder to elbow and from elbow to wrist in body space.
-// X is outward on either side. Our short upper sleeves are 128 mm long,
-// with 225.5 mm forearms, so a generic elbow bend puts the paws too far forward.
+// X is outward on either side. The fitted sleeves put each elbow at a
+// different distance from the shoulder, so a generic bend misses the waist.
 const relaxed: ArmLine = [[.51, -.86, .02], [.12, -.98, .17]];
 const hip: ArmLine = [[.94, -.33, -.02], [-.13, -.94, .26]];
 const clasp: ArmLine = [[.34, -.88, .31], [-.37, -.68, .63]];
@@ -28,10 +29,37 @@ function angles(q: Quaternion): Direction {
   return [e.x, e.y, e.z];
 }
 
-/** Photograph only. Keep manual presets and arbitrary imported skeletons untouched. */
-export function applyPortraitPose(pose: PoseController, id: PosePresetId) {
+// Short forearms need to reach around the hood, apron or skirt. Keep the
+// elbow away from the ribs and bring the paw forward of the clothing.
+function poseLines(id: PosePresetId, member?: Companion) {
+  const name = member?.id;
+  const padded = name === 'puff' || name === 'ishi';
+  if (padded && id === 'arms-crossed') {
+    return {
+      left: [[.11, -.54, .84], [-.78, -.11, .62]] as ArmLine,
+      right: [[.14, .16, .97], [-.8, -.13, .59]] as ArmLine,
+    };
+  }
+  if (padded && id === 'shy') {
+    const hands: ArmLine = [[.41, -.58, .71], [-.43, -.41, .81]];
+    return { left: hands, right: hands };
+  }
+  if (name === 'puff' && id === 'wave') {
+    return { left: relaxed, right: [[.81, .04, .58], [.67, .68, .31]] as ArmLine };
+  }
+  const pattern = lines[id];
+  if (!pattern || !member || (pattern.left !== hip && pattern.right !== hip)) return pattern;
+  const waist: ArmLine = padded ? [[.97, .13, .02], [.02, -.86, .5]]
+    : name === 'natsu' || name === 'nagi' || name === 'luna'
+      ? [[.96, .04, .13], [-.12, -.87, .49]]
+      : [[.93, -.02, .15], [-.24, -.89, .4]];
+  return { left: waist, right: pattern.right === hip ? waist : pattern.right };
+}
+
+/** Apply to built-ins. Arbitrary imported skeletons keep the regular presets. */
+export function applyPortraitPose(pose: PoseController, id: PosePresetId, member?: Companion) {
   pose.applyPreset(id);
-  const arms = lines[id];
+  const arms = poseLines(id, member);
   if (!arms) return;
   for (const side of ['left', 'right'] as const) {
     const sign = side === 'left' ? 1 : -1;

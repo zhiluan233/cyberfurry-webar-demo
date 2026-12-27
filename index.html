@@ -110,13 +110,17 @@
               <small id="cast-description" hidden>点选切换角色</small>
             </div>
             <div id="companion-picker" role="group" aria-label="内置角色"></div>
+            <div class="cast-detail">
+              <span id="cast-profile" aria-live="polite"></span>
+              <small id="cast-count"></small>
+            </div>
             <div class="preview-controls">
               <button id="invite-all" type="button" data-icon="actors">召集全员</button>
               <button id="group-photo" type="button" data-icon="camera" class="accent">队伍合影</button>
             </div>
           </div>
-          <input id="vrm-input" type="file" accept=".vrm,.glb,model/gltf-binary" hidden />
-          <input id="add-vrm-input" type="file" accept=".vrm,.glb,model/gltf-binary" hidden />
+          <input id="vrm-input" type="file" hidden />
+          <input id="add-vrm-input" type="file" hidden />
           <div class="preview-controls">
             <button id="load-vrm" type="button" data-icon="upload">替换 VRM</button>
             <button id="add-vrm" class="accent non-ar-only" type="button" data-icon="plus">添加角色</button>
@@ -150,7 +154,7 @@
           <button id="place-character" class="wide accent" type="button" disabled style="margin-top:8px;">放置角色 / 锁定锚点</button>
 
           <details><summary>本地动画 · VRMA</summary>
-          <input id="vrma-input" type="file" accept=".vrma" hidden />
+          <input id="vrma-input" type="file" hidden />
           <button id="load-vrma" class="wide" type="button" disabled>打开 VRMA 动画</button>
           <div class="preview-controls" role="group" aria-label="动画预览控制">
             <button id="pause-vrma" type="button" disabled>暂停</button>

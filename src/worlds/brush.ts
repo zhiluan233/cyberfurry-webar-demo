@@ -69,6 +69,15 @@ export class Brush {
     this.imprint(cube, tint, new THREE.Matrix4().makeScale(w, h, d).setPosition(x, y, z));
   }
 
+  /** Trapezoidal masonry block, with a separate flat normal on each face. */
+  wedge(tint: number, base: number, top: number, height: number, depth: number) {
+    const stone = new THREE.BoxGeometry(1, height, depth);
+    const p = stone.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (p.getY(i) < 0 ? base : top));
+    stone.computeVertexNormals();
+    this.imprint(stone, tint);
+  }
+
   oval(tint: number, x: number, y: number, z: number, rx: number, ry: number, rz: number, sides = 10) {
     this.imprint(roundTemplate(sides, true), tint, new THREE.Matrix4().makeScale(rx, ry, rz).setPosition(x, y, z));
   }

@@ -222,6 +222,9 @@ test('illustration hooks patch the installed Three.js standard light and output 
     assert.match(source, /mix\(irradiance,[^;]*uIllustration\)/);
     assert.match(source, /outgoingLight\s*=\s*mix\([^;]*uIllustration\);\s*#include <opaque_fragment>/);
     assert.equal(source.includes('#define PARK_LIGHT'), outdoor);
+    assert.match(source, /shadow = mix\(1\., shadow, smoothstep/);
+    const directional = source.slice(source.indexOf('float getShadow('), source.indexOf('float getPointShadow('));
+    assert.ok(!directional.includes('gl_FragCoord'));
     if (outdoor) assert.equal(shader.uniforms.uLightMap, pipeline.outdoor.uLightMap);
   }
   assert.notEqual(keys[0], keys[1], 'indoor and outdoor programs must not share a cache key');
@@ -238,15 +241,37 @@ test('all cast variants keep their rig, expressions, weights and retarget the sa
   const fetch = t.mock.method(globalThis, 'fetch');
   const clips = new Set();
   const names = new Set();
-  for (const { id, name } of COMPANIONS) {
+  const silhouettes = new Set();
+  const portraits = new Set();
+  assert.equal(COMPANIONS.length, 10);
+  assert.equal(new Set(COMPANIONS.map(c => c.species)).size, COMPANIONS.length);
+  for (const companion of COMPANIONS) {
+    const { id, name, height, breadth } = companion;
+    const icon = readFileSync(new URL('../public/assets/portraits/' + id + '.webp', import.meta.url));
+    assert.equal(icon.toString('ascii', 8, 12), 'WEBP');
+    portraits.add(icon.toString('base64'));
+    const proportions = [];
     const sizes = [];
     const triangles = [];
     for (const suffix of ['', '.mobile']) {
       const file = readFileSync(new URL('../public/assets/models/' + id + suffix + '.vrm', import.meta.url));
       sizes.push(file.length);
       const controller = new CharacterController(new THREE.Scene(), config, () => {});
-      await controller.loadFile(new File([file], name + '.vrm'), 'guide');
+      await controller.loadFile(new File([file], name + '.vrm'), 'guide', undefined, companion);
       assert.ok(controller.loaded, id);
+      assert.ok(Math.abs(controller.visualHeight - height) < 1e-6);
+      assert.ok(Math.abs(controller.capsuleRadius - .22 * breadth) < 1e-6);
+      // Compare the actual rest rigs at unit height. Different uniforms or a
+      // uniform rescale on a shared rig must not count as a second body type.
+      const joint = key => controller.getRawBone(key).getWorldPosition(new THREE.Vector3());
+      const head = joint('head').y;
+      const shoulder = joint('leftUpperArm');
+      const shape = [joint('hips').y, joint('leftLowerLeg').y, shoulder.y, shoulder.x,
+        joint('leftLowerArm').distanceTo(shoulder), joint('leftHand').distanceTo(shoulder)]
+        .map(length => (length / head).toFixed(3));
+      proportions.push(shape);
+      silhouettes.add(shape.join(','));
+      assert.ok(shape.every(n => n > 0 && n < 1));
       const vrm = controller.vrmInstance;
       names.add(vrm.meta.name);
       assert.ok(vrm.scene.getObjectByName('tail'));
@@ -278,24 +303,27 @@ test('all cast variants keep their rig, expressions, weights and retarget the sa
       triangles.push(count);
       controller.dispose();
     }
+    assert.deepEqual(proportions[0], proportions[1], id + ' mobile skeleton');
     assert.ok(sizes[1] < sizes[0] * .55, id + ' transfer');
     assert.ok(triangles[1] > 20000 && triangles[1] < triangles[0] * .45, id + ' topology');
   }
   assert.equal(names.size, COMPANIONS.length);
+  assert.equal(portraits.size, COMPANIONS.length);
+  assert.equal(silhouettes.size, COMPANIONS.length);
   const sources = fetch.mock.calls.map(c => c.arguments[0].url).filter(url => url?.startsWith('data:model/gltf+json'));
   assert.equal(sources.length, 1, 'load a configured source once across characters');
 });
 
 
-test('contact shadows follow the active character and up to three loaded teammates without stale feet', () => {
+test('contact shadows follow the active character and up to nine loaded teammates without stale feet', () => {
   const pipeline = new IllustrationMaterials();
-  const slots = Array.from({ length: 6 }, (_, i) => ({
+  const slots = Array.from({ length: 12 }, (_, i) => ({
     controller: { loaded: i !== 1, position: new THREE.Vector3(i, 0, -i) },
   }));
   const { uFeet, uFootCount } = pipeline.outdoor;
-  pipeline.setContacts(slots[5].controller.position, slots);
-  assert.equal(uFootCount.value, 4);
-  assert.deepEqual([...uFeet.value], [5, 0, -5, 0, 0, -0, 2, 0, -2, 3, 0, -3]);
+  pipeline.setContacts(slots[11].controller.position, slots);
+  assert.equal(uFootCount.value, 10);
+  assert.deepEqual([...uFeet.value], [11, 0, 2, 3, 4, 5, 6, 7, 8, 9].flatMap(i => [i, 0, -i]));
   pipeline.setContacts(slots[0].controller.position, slots.slice(0, 2));
   assert.equal(uFootCount.value, 1);
   pipeline.setContacts(null, []);

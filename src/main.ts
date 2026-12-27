@@ -5,6 +5,7 @@ import { IllustratedRenderer } from './illustrated-renderer';
 import { Display, deviceBudget } from './display';
 import { COMPANIONS, createCompanionPicker, loadCompanionFile, portraitImage, type Companion } from './companions';
 import { staticCollisionWorld } from './collision-index';
+import { applyPortraitPose } from './portrait-poses';
 import { arrivalLayout, stageGroupPhoto } from './group-photo';
 import { createAtlas, createWaypoint, Passport, startScenicWalk } from './travel';
 import { setupJournal } from './journal';
@@ -132,7 +133,7 @@ async function bootstrap(): Promise<void> {
     locomotionOptions.find(item => item.id === id) ?? LOCOMOTION_STYLES.find(item => item.id === id);
   const scene = new THREE.Scene();
 
-  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.03, 95);
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.075, 95);
   // Leave room for the moving tail and raised paw on portrait screens.
   const portraitDistance = () => THREE.MathUtils.clamp(1.24 / camera.aspect, 2.35, 3.25);
   camera.position.set(0, 1.13, portraitDistance());
@@ -332,7 +333,7 @@ async function bootstrap(): Promise<void> {
     const { x, z, groupZ, cameraX } = landing(id);
     const party = slots.filter(s => s.controller.loaded);
     const single = party.length <= 1;
-    const layout = arrivalLayout(party.map(s => s.controller.heightScale * config.character.visualHeightMeters),
+    const layout = arrivalLayout(party.map(s => s.controller.visualHeight),
       party.indexOf(activeSlot()), camera.aspect, camera.fov);
     const distance = Math.max(3.12, layout.distance * 1.1);
     party.forEach(({ controller: actor }, i) => {
@@ -425,7 +426,10 @@ async function bootstrap(): Promise<void> {
 
   const guide = createSlot('角色 1');
   async function loadSlot(slot: CharacterSlot, file: File, companion?: Companion, pending?: ReturnType<typeof requestAnimations>) {
-    await slot.controller.loadFile(file, companion ? 'guide' : 'local', pending);
+    await slot.controller.loadFile(file, companion ? 'guide' : 'local', pending, companion);
+    // Apply the same material pass immediately, even while the rest of a
+    // bulk invitation is still decoding and its UI refresh is deferred.
+    art.surfaces.apply(slot.controller.root);
     slot.companion = companion;
     slot.rig = undefined;
     slot.tail = companion ? slot.controller.getVisualRoot()?.getObjectByName('tail') : undefined;
@@ -515,7 +519,8 @@ async function bootstrap(): Promise<void> {
   previewCamera.rebaseFollow(activeChar().position);
   let transformStart: THREE.Vector3 | null = null;
   let undoPosition: THREE.Vector3 | null = null;
-  let canvasPointer: number | null = null;
+  const cameraPointers = new Set<number>();
+  let tapPointer: number | null = null;
   let lookPointer: number | null = null;
   let pointerDownX = 0;
   let pointerDownY = 0;
@@ -609,7 +614,7 @@ async function bootstrap(): Promise<void> {
 
     if (!presenting && studio.photoMode && moment.frozen) {
       if (moment.needsRender(camera) || studio.recording) {
-        art.render(scene, camera, current.getHeadWorldPosition(scratchHead));
+        display.render(scene, camera, current.getHeadWorldPosition(scratchHead));
       }
       return;
     }
@@ -852,7 +857,7 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    art.render(scene, camera, current.getHeadWorldPosition(scratchHead));
+    display.render(scene, camera, current.getHeadWorldPosition(scratchHead));
     updateRuntimeStats(frameSeconds);
   });
 
@@ -979,7 +984,12 @@ async function bootstrap(): Promise<void> {
     element('cast-description').textContent = party.size === COMPANIONS.length ? '点选切换角色' : '点选加入或切换';
     element('cast-add').setAttribute('aria-pressed', String(!swapCompanion));
     element('cast-swap').setAttribute('aria-pressed', String(swapCompanion));
-    syncPicker(party, activeSlot().companion, canSwap && swapCompanion);
+    const selected = activeSlot().companion;
+    syncPicker(party, selected, canSwap && swapCompanion);
+    element('cast-profile').textContent = selected
+      ? selected.name + ' · ' + selected.species + ' · ' + selected.role + ' · ' + activeChar().visualHeight.toFixed(2) + ' m'
+      : '点选头像邀请内置伙伴';
+    element('cast-count').textContent = '在队 ' + party.size + ' / ' + COMPANIONS.length;
     element<HTMLButtonElement>('invite-all').disabled = party.size === COMPANIONS.length;
     element<HTMLButtonElement>('stamp-stop').disabled = !!pendingMap || !activeChar().loaded;
     element<HTMLButtonElement>('group-photo').disabled = !slots.some(s => s.controller.loaded);
@@ -994,6 +1004,8 @@ async function bootstrap(): Promise<void> {
       nameSpan.textContent = `${idx + 1}. ${slot.controller.displayName}${badge}`;
       const meta = document.createElement('small');
       meta.textContent = slot.controller.loaded ? `${slot.controller.heightScale.toFixed(1)}×` : '未载入';
+      btn.setAttribute('aria-pressed', String(idx === activeSlotIndex));
+      if (slot.companion) btn.append(portraitImage(slot.companion));
       btn.append(nameSpan, meta);
       btn.addEventListener('click', () => selectCharacterIndex(idx));
       container.append(btn);
@@ -1193,25 +1205,42 @@ async function bootstrap(): Promise<void> {
       c.beginManipulation(); c.position.copy(undoPosition); c.endManipulation();
       undoPosition = null; element<HTMLButtonElement>('undo-transform').disabled = true;
     });
+    // OrbitControls listens on document during a drag. HUD touches must never
+    // enter its pointer history, even when the user holds the camera first.
+    for (const type of ['pointermove', 'pointerup'] as const) {
+      overlay.addEventListener(type, event => event.stopPropagation());
+    }
     canvas.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.button !== 0) { event.stopImmediatePropagation(); return; }
-      canvasPointer = event.pointerId;
+      // isPrimary is global to the device: the first camera finger can be the second thumb.
+      const pinch = orbit.enabled && event.pointerType === 'touch' && !gizmo.enabled && cameraPointers.size === 1;
+      if (event.button !== 0 || (cameraPointers.size && !pinch)) { event.stopImmediatePropagation(); return; }
+      cameraPointers.add(event.pointerId);
+      tapPointer = pinch ? null : event.pointerId;
       pointerDownX = event.clientX;
       pointerDownY = event.clientY;
       if (gizmo.enabled && gizmo.axis) orbit.enabled = false;
     }, true);
     canvas.addEventListener('pointerup', event => {
-      if (studio.photoMode || renderer.xr.isPresenting || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
-      if (Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) < 7) {
-        handleSceneClick(event);
-      }
+      if (!cameraPointers.delete(event.pointerId)) { event.stopImmediatePropagation(); return; }
+      const tapped = tapPointer === event.pointerId;
+      tapPointer = null;
+      if (!tapped || studio.photoMode || renderer.xr.isPresenting || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
+      if (Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) < 7) handleSceneClick(event);
     });
     canvas.addEventListener('pointermove', event => {
+      if (cameraPointers.size && !cameraPointers.has(event.pointerId)) { event.stopImmediatePropagation(); return; }
+      if (event.pointerId === tapPointer && Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) >= 7) tapPointer = null;
       if (renderer.xr.isPresenting || (!laser.enabled && !laserHeldKey)) return;
       updateLaserFromPointer(event.clientX, event.clientY);
+    }, true);
+    canvas.addEventListener('pointercancel', event => {
+      cameraPointers.delete(event.pointerId);
+      tapPointer = null;
+      if (!cameraPointers.size) endGizmoDrag(gizmo);
     });
-    canvas.addEventListener('pointercancel', finishInteraction);
-    canvas.addEventListener('lostpointercapture', finishInteraction);
+    canvas.addEventListener('lostpointercapture', event => {
+      if (cameraPointers.has(event.pointerId)) cancelCameraPointer(event.pointerId);
+    });
     addEventListener('blur', finishInteraction);
     document.addEventListener('visibilitychange', () => { if (document.hidden) finishInteraction(); });
     canvas.addEventListener('dblclick', event => {
@@ -1549,14 +1578,16 @@ async function bootstrap(): Promise<void> {
       stopWalk();
       loadingElement.hidden = false;
       const failed: string[] = [];
-      const assemble = missing.length > 1 && slots.length === 1 && !!activeSlot().companion &&
+      const batch = missing.length > 1;
+      const assemble = batch && slots.length === 1 && !!activeSlot().companion &&
         !atmosphere.hasCustomMap && !atmosphere.isStudio && !stationRunning && !director.playing &&
         !activeChar().sitting && minigames.active === 'none' && activeChar().position.length() < 2;
       // Decode sequentially so several large VRMs never compete for peak memory on mobile.
-      for (const actor of missing) {
-        loadingElement.querySelector('b')!.textContent = '正在邀请' + actor.role + ' · ' + actor.name + '…';
+      for (const [index, actor] of missing.entries()) {
+        const progress = batch ? (index + 1) + ' / ' + missing.length + ' · ' : '';
+        loadingElement.querySelector('b')!.textContent = progress + '正在邀请' + actor.role + ' · ' + actor.name + '…';
         try {
-          await addActor(await loadCompanionFile(actor, budget.compactModel), actor);
+          await addActor(await loadCompanionFile(actor, budget.compactModel), actor, batch);
         } catch (error) {
           console.warn('内置角色载入失败', actor.name, error);
           failed.push(actor.name);
@@ -1564,6 +1595,7 @@ async function bootstrap(): Promise<void> {
       }
       loadingElement.hidden = true;
       if (assemble && slots.length > 1) placeParty(activeMapId);
+      if (batch) syncAllUI();
       if (failed.length) toast('未能载入 ' + failed.join('、') + '，可点头像重试', true);
       else if (missing.length > 1) toast('伙伴集合完毕，点击「队伍合影」一起拍照');
     }
@@ -1597,18 +1629,21 @@ async function bootstrap(): Promise<void> {
       void addActor(files[0]);
     });
 
-    async function addActor(file: File, companion?: Companion) {
+    async function addActor(file: File, companion?: Companion, batch = false) {
       const reuse = slots.length === 1 && !activeChar().loaded;
       const slot = reuse ? activeSlot() : createSlot();
       loadingElement.hidden = false;
       if (!companion) loadingElement.querySelector('b')!.textContent = '正在导入新角色…';
       try {
         await loadSlot(slot, file, companion);
-        const angle = (slots.length - 1) * 1.15;
+        const angle = (slots.length - 1) * (Math.PI * 2 / 10);
+        const radius = 1.6 + Math.floor((slots.length - 1) / 10);
         slot.controller.place(reuse ? new THREE.Vector3() :
-          new THREE.Vector3(Math.cos(angle) * 1.6, 0, Math.sin(angle) * 1.6));
+          new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius));
         placeButton.disabled = jumpButton.disabled = false;
         setFirstPerson(false);
+        // Keep the current actor and viewpoint throughout a bulk invitation.
+        if (batch) return;
         activeSlotIndex = slots.length - 1;
         if (!companion) maybeAutoAssignPersonality(slot);
         syncAllUI();
@@ -1828,7 +1863,10 @@ async function bootstrap(): Promise<void> {
     const poseZ = element<HTMLInputElement>('pose-z');
 
     posePresetSelect.addEventListener('change', () => {
-      activeSlot().pose.applyPreset(posePresetSelect.value as PosePresetId);
+      const { pose, companion } = activeSlot();
+      const preset = posePresetSelect.value as PosePresetId;
+      if (companion) applyPortraitPose(pose, preset, companion);
+      else pose.applyPreset(preset);
       syncPoseControls();
     });
     poseUpperOnly.addEventListener('change', () => {
@@ -2227,7 +2265,8 @@ async function bootstrap(): Promise<void> {
     const mode = element<HTMLSelectElement>('render-mode');
     mode.addEventListener('change', () => {
       art.setMode(mode.value as 'illustrated' | 'light' | 'original');
-      element('render-finish').hidden = mode.value !== 'illustrated';
+      element('render-finish').hidden = !art.composited;
+      display.apply();
     });
     const finishControls = ['ink', 'glow', 'aperture'].map(id => element<HTMLInputElement>(id));
     function syncFinish() {
@@ -2452,11 +2491,17 @@ async function bootstrap(): Promise<void> {
     joystickKnob.style.transform = 'translate(0, 0)';
   }
 
+  function cancelCameraPointer(pointerId: number): void {
+    // Also let OrbitControls unwind its document listeners if capture was interrupted.
+    canvas.dispatchEvent(new PointerEvent('pointercancel', { pointerId }));
+    if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+  }
+
   function finishInteraction(): void {
-    const pointer = canvasPointer; canvasPointer = null; lookPointer = null;
+    for (const id of cameraPointers) cancelCameraPointer(id);
+    tapPointer = lookPointer = null;
     endGizmoDrag(gizmo);
     for (const c of allChars()) if (c.manipulating) c.endManipulation();
-    if (pointer !== null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
     clearMovementInput();
   }
 
@@ -2509,7 +2554,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
     const target = c.position.clone().add(new THREE.Vector3(0, c.effectiveHeight * 0.55, 0));
-    const distance = c.heightScale * (slots.length > 1 ? 4.6 : portraitDistance());
+    const distance = (c.visualHeight / 1.65) * (slots.length > 1 ? 4.6 : portraitDistance());
     camera.position.copy(target).add(new THREE.Vector3(Math.sin(c.root.rotation.y) * distance, 0.28 * c.heightScale, Math.cos(c.root.rotation.y) * distance));
     orbit.target.copy(target);
     camera.lookAt(target); camera.rotation.order = 'YXZ'; yaw = camera.rotation.y; pitch = camera.rotation.x;
@@ -2744,6 +2789,12 @@ async function bootstrap(): Promise<void> {
       await startAR();
     });
 
+    // Mobile document providers can drop unknown extensions and interpret
+    // a mixed accept list as GLB-only. Leave the picker open and validate after selection.
+    if (!budget.mobile && !navigator.maxTouchPoints) {
+      vrmInput.accept = addVrmInput.accept = '.vrm,.glb';
+      vrmaInput.accept = '.vrma';
+    }
     loadVRMButton.addEventListener('click', () => vrmInput.click());
     vrmInput.addEventListener('change', async () => {
       const file = vrmInput.files?.[0];
@@ -2754,8 +2805,14 @@ async function bootstrap(): Promise<void> {
         finishInteraction();
         stopWalk();
         const s = activeSlot();
-        attachments.clearCharacter(s.controller.id);
-        await loadSlot(s, file);
+        attachments.detachAll(s.controller.id);
+        try {
+          await loadSlot(s, file);
+          attachments.clearCharacter(s.controller.id);
+        } catch (error) {
+          attachments.rebindAll(s.controller);
+          throw error;
+        }
         s.gaitBeforeTerrain = undefined;
         tour = false; stationRunning = false;
         placeButton.disabled = false;
@@ -2954,6 +3011,7 @@ async function bootstrap(): Promise<void> {
 
   function setupJoystick(): void {
     let pointerId: number | null = null;
+    let cx = 0, cy = 0, maxDistance = 1;
     resetJoystick = () => {
       const pointer = pointerId;
       pointerId = null;
@@ -2962,10 +3020,8 @@ async function bootstrap(): Promise<void> {
       joystickKnob.style.transform = 'translate(0, 0)';
     };
     const update = (event: PointerEvent) => {
-      const box = joystickElement.getBoundingClientRect();
-      const maxDistance = Math.min(38, box.width * 0.3);
-      let dx = event.clientX - (box.left + box.width / 2);
-      let dy = event.clientY - (box.top + box.height / 2);
+      let dx = event.clientX - cx;
+      let dy = event.clientY - cy;
       const length = Math.hypot(dx, dy);
       if (length > maxDistance) {
         dx = dx / length * maxDistance;
@@ -2975,7 +3031,12 @@ async function bootstrap(): Promise<void> {
       joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
     };
     joystickElement.addEventListener('pointerdown', event => {
-      if (pointerId !== null || gizmo.dragging || !activeChar().loaded) return;
+      if (pointerId !== null || event.button !== 0 || gizmo.dragging || !activeChar().loaded) return;
+      event.preventDefault();
+      const box = joystickElement.getBoundingClientRect();
+      cx = box.left + box.width / 2;
+      cy = box.top + box.height / 2;
+      maxDistance = Math.max(1, Math.min(38, box.width * 0.3));
       pointerId = event.pointerId;
       joystickElement.setPointerCapture(pointerId);
       update(event);
@@ -3046,7 +3107,7 @@ async function bootstrap(): Promise<void> {
     let previousX = 0;
     let previousY = 0;
     canvas.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.button !== 0) return;
+      if (lookPointer !== null || !cameraPointers.has(event.pointerId)) return;
       if (renderer.xr.isPresenting || orbit.enabled || gizmo.dragging || (gizmo.enabled && gizmo.axis)) return;
       lookPointer = event.pointerId;
       previousX = event.clientX;
